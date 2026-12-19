@@ -24,7 +24,7 @@ Four small, single-eyed ambush creatures from the Second Shift canteen. They sta
 * For a ready-to-play animation, use `assets/explosions/<name>.glb`. The Explosion clip starts at the handoff with the creature facing +Z at the origin. Import at 30 fps to see frames 0–60. This file contains animated rigid nodes and instances of the effects meshes.
 * For runtime use in Fieldwork, load `assets/gibs/<name>.glb` as a part library. The nine pieces have local pivots. The other four mesh names are Blood, Spark, Spurt and Stain. Their source nodes are scaled down in the library so the unit meshes stay out of the way.
 * The husk splits along the rig's X = 0 plane. Keep the two halves aligned at the handoff. `seal_husk` in `fracture.py` triangulates the cut through all layers together. Capping each shell layer separately creates overlapping faces that flicker when a piece turns.
-* In the playable Second Shift build, `../station.c` calls `gibs_spawn` and hands the result to `fragments_release`. The qu3e scene in `../fragments.cpp` handles the nine solids, including gravity, friction and rebounds. The spray sweeps against the same scenery, so it can splatter on walls or fall off a table. Run `make -C second-shift physics-check` from the RogueShooter root for a headless test.
+* In the playable Second Shift build, `../station.c` calls `gibs_spawn_at` with imported rest pivots and hands the result to `fragments_release`. The Fieldwork scene in `../fragments.c` handles the nine solids, including gravity, friction and rebounds. The spray sweeps against the same scenery, so it can splatter on walls or fall off a table. Run `make -C second-shift physics-check` from the RogueShooter root for a headless test.
 * For the standalone viewer and portable animation bake, use `gibs_spawn` once per release with a zero-based variant index in the table order, foot position, yaw, floor Y, extra velocity in metres per second and seed. Call `gibs_step` twice per 60 Hz game tick. Iterate the slots and draw visible poses returned by `gibs_pose` using the current mesh index. Group by mesh after simulation because droplets switch to stain geometry. See `study.c` for loading, timing, light and batch submission. This preview uses a flat floor and does not collide with walls, other pieces or actors. It has no damage or AI logic.
 * Paint values are in `fracture.py` under COLORS. The viewer uses `debris.frag` and `pigment.glsl`. Rebuild the assets after editing the palettes. The asset ZIP includes the model sources and viewer module. The native viewer also needs the rest of the RogueShooter workspace and Fieldwork SDK.
 
@@ -73,3 +73,17 @@ Open `burrlings.blend` in Blender 4.0. Select a rig in the Outliner and choose a
 * `make -C second-shift/burrlings verify` runs the bake and checks skin weights, action samples, loop seams and the collapse-to-recovery handoff. When the gib meshes change, `gib_shapes.py` also checks that both cut surfaces exist and contain no inverted or overlapping triangles. The verifier extracts six contact paths from the GLBs for the soft foot shadows.
 * `make -C second-shift/burrlings art` regenerates **both the Blender file and GLBs**, replacing manual edits. Save edits separately. The generator uses `anatomy.py`, `movement.py` and the workspace’s mesh helpers.
 * `make -C second-shift/burrlings movie` uses a graphics window, FFmpeg and the Ubuntu fonts to rebuild the reel and contact sheet.
+
+## Compound colliders
+
+Run `make -C second-shift compound` from the RogueShooter root. The generated `build/compound/compound.blend` is a copy. Edit the two wire meshes in the `Colliders.Briar.ForeL` collection. The local origin is the centre of the foreleg at Burst frame 4. Rotation, scale and position use Blender axes in metres. Keep helpers unparented and apply modifiers. Name each helper `COL_BOX_name` or `COL_SPHERE_name`. For a sphere use uniform scale. Add more collections as `Colliders.Breed.Part`.
+
+The exporter copies these meshes under the temporary recentered part. Only the copies are deleted. Remove all helpers for a part to restore its automatic fit. The study and portable bake skip helpers and retain the shell cut-face validation.
+
+To try an edit without overwriting the source GLBs, save the companion and run the following from `second-shift/`. Running the compound target again recreates the example, so save your own copy separately.
+
+```sh
+blender -b build/compound/compound.blend --python-exit-code 1 -P "$PWD/burrlings/export.py" -- "$PWD/build/compound/assets/burrlings"
+(cd build/compound && ../check --collider-sheet)
+python3 art/collider_reel.py build/compound build/compound --sheets-only
+```

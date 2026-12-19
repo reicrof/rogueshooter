@@ -2,6 +2,7 @@
 #include "fieldwork/map.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define REQUIRE(test)                                                       \
    do                                                                       \
@@ -18,46 +19,131 @@ static fw_map_collider_t box(fw_vec3_t center, fw_vec3_t size, const fw_map_coll
    return (fw_map_collider_t){.center = center, .size = size, .next = next, .axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 }
 
-int main(void)
+static void load_rig(GibRig *rig, unsigned index)
 {
+   const char *names[] = {"Briar", "Ripsaw", "Hoarfrost", "Nightbloom"};
+   char path[128];
+   snprintf(path, sizeof path, "assets/burrlings/gibs/%s.glb", names[index]);
+   FILE *file = fopen(path, "rb");
+   REQUIRE(file && !fseek(file, 0, SEEK_END));
+   long size = ftell(file);
+   REQUIRE(size > 0 && !fseek(file, 0, SEEK_SET));
+   fw_alloc_t *scratch = fw_alloc_create("rig", 128u << 20, 0);
+   void *bytes = fw_alloc_push_uninit(scratch, size);
+   REQUIRE(fread(bytes, 1, size, file) == (size_t)size && !fclose(file));
+   const fw_part_colliders_t *parts, *solids[GIB_COUNT] = {0};
+   unsigned n;
+   const char *error = fw_part_decode_colliders(bytes, size, scratch, &parts, &n);
+   if (error)
+      fprintf(stderr, "%s: %s\n", path, error);
+   REQUIRE(!error && n == GIB_MESHES);
+   for (unsigned i = 0; i < n; ++i)
+      for (unsigned j = 0; j < GIB_COUNT; ++j)
+         if (!strcmp(parts[i].name, gib_names[j]))
+            solids[j] = &parts[i];
+   REQUIRE(fragments_rig(rig, solids));
+   fw_alloc_release(scratch);
+}
+
+int main(int argc, char **argv)
+{
+   bool trace = argc > 1 && !strcmp(argv[1], "--trace");
+   bool inspect = argc < 3 || strcmp(argv[2], "--no-inspect");
+   GibRig rigs[4];
+   for (unsigned i = 0; i < 4; ++i)
+      load_rig(&rigs[i], i);
+   if (argc > 1 && !strcmp(argv[1], "--compound"))
+      REQUIRE(rigs[0].count[5] == 2);
+   fw_vec3_t gravity = {0, -18, 0};
    fw_physics_memory_t before = fw_physics_memory();
    fw_map_collider_t floor = box(fw_vec3(0, -.1f, 0), fw_vec3(10, .2f, 10), NULL);
    fw_map_collider_t wall = box(fw_vec3(0, 1.5f, .42f), fw_vec3(10, 3, .2f), &floor);
    fw_map_collider_t ledge = box(fw_vec3(-1, .95f, 0), fw_vec3(2, .1f, 2), &wall);
-   FragmentWorld *world = fragments_create(&ledge, fw_vec3(0, -18, 0));
-   GibBurst burst[4];
+   fw_debris_t *world = fragments_create(&ledge, gravity, 4);
+   REQUIRE(world);
+   FragmentBurst effects[4] = {0};
    for (unsigned i = 0; i < 4; ++i)
    {
-      gibs_spawn(&burst[i], i, fw_vec3(-.14f, 1, 0), 0, 1, fw_vec3(1.71f, .35f, 1.2f), 91 + i);
-      fragments_release(world, &burst[i], 0);
-      unsigned spheres = 0;
-      FragmentCollider c;
-      for (unsigned j = 0; j < GIB_COUNT; j++)
+      GibBurst *burst = &effects[i].visual;
+      gibs_spawn_at(burst, i, fw_vec3(-.14f, 1, 0), 0, 1, fw_vec3(1.71f, .35f, 1.2f), 91 + i, rigs[i].pivot);
+      REQUIRE(fragments_release(world, &effects[i], &rigs[i], 0));
+      fw_debris_shape_t shapes[GIB_COUNT * FW_SHAPES_PER_BODY];
+      unsigned expected = 0;
+      for (unsigned j = 0; j < GIB_COUNT; ++j)
+         expected += rigs[i].count[j];
+      REQUIRE(fw_debris_stats(world).shapes == expected && fw_debris_stats(world).bodies == GIB_COUNT);
+      if (inspect)
       {
-         fw_vec3_t size;
-         REQUIRE(fragment_collider(world, &burst[i], j, &c));
-         REQUIRE(gib_bounds(i, j, &size) == c.sphere);
-         spheres += c.sphere;
-         fw_vec3_t expected = c.sphere ? fw_vec3(size.x, size.x, size.x) : fw_scale(size, .87f);
-         fw_vec3_t diff = fw_sub(fw_scale(c.half_size, 2), expected);
-         REQUIRE(fw_dot(diff, diff) < 1.e-10f);
+         REQUIRE(fw_debris_shapes(world, effects[i].id, shapes, expected) == expected);
+         unsigned spheres = 0;
+         for (unsigned k = 0; k < expected; ++k)
+         {
+            unsigned j = shapes[k].key;
+            REQUIRE(j < GIB_COUNT && shapes[k].child < rigs[i].count[j]);
+            const fw_shape_t *s = &shapes[k].shape, *local = &rigs[i].shapes[j][shapes[k].child];
+            REQUIRE(s->type == local->type);
+            if (s->type == FW_COLLIDER_SPHERE)
+            {
+               ++spheres;
+               REQUIRE(j == GIB_EYE && fabsf(s->radius - .0555f) < .002f);
+            }
+            else
+            {
+               fw_vec3_t diff = fw_sub(s->size, local->size);
+               REQUIRE(fw_dot(diff, diff) < 1.e-10f);
+            }
+         }
+         REQUIRE(spheres == 1);
       }
-      REQUIRE(spheres == 1 && !fragment_collider(world, &burst[i], GIB_BLOOD, &c));
       for (unsigned tick = 1; tick <= 2 * GIB_HZ; tick++)
       {
-         fragments_step(world);
-         REQUIRE(burst[i].tick == tick);
+         fragments_step(world, gravity, effects, 4);
+         REQUIRE(burst->tick == tick);
+         unsigned n = inspect ? fw_debris_shapes(world, effects[i].id, shapes, expected) : 0;
          for (unsigned j = 0; j < GIB_COUNT; ++j)
          {
-            Gib *g = &burst[i].pieces[j];
-            bool alive = fragment_collider(world, &burst[i], j, &c);
+            Gib *g = &burst->pieces[j];
+            fw_debris_sample_t sample = {0};
+            bool alive = fw_debris_sample(world, effects[i].id, j, &sample);
             REQUIRE(alive == (tick < g->lifetime * GIB_HZ));
-            if (alive)
+            if (trace && tick <= ceilf(g->lifetime * GIB_HZ))
             {
-               fw_vec3_t delta = fw_sub(g->pose.origin, c.pose.origin);
-               REQUIRE(fw_dot(delta, delta) < 1.e-10f);
-               REQUIRE(fw_dot(c.pose.x, g->pose.x) > .999f && fw_dot(c.pose.y, g->pose.y) > .999f);
+               fw_part_pose_t p = g->pose;
+               printf(
+                   "TRACE %u %u %u %u %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",
+                   i,
+                   j,
+                   tick,
+                   sample.first_static_contact,
+                   !alive,
+                   p.origin.x,
+                   p.origin.y,
+                   p.origin.z,
+                   p.x.x,
+                   p.x.y,
+                   p.x.z,
+                   p.y.x,
+                   p.y.y,
+                   p.y.z,
+                   p.z.x,
+                   p.z.y,
+                   p.z.z);
             }
+            unsigned children = 0;
+            for (unsigned k = 0; k < n; ++k)
+               if (shapes[k].key == j)
+               {
+                  const fw_shape_t *local = &rigs[i].shapes[j][shapes[k].child];
+                  fw_vec3_t diff = fw_sub(fw_part_point(g->pose, local->center), shapes[k].shape.center);
+                  REQUIRE(fw_dot(diff, diff) < 1.e-10f);
+                  fw_vec3_t axis = local->axes[0];
+                  if (fw_dot(axis, axis) == 0)
+                     axis = fw_vec3(1, 0, 0);
+                  fw_vec3_t x = fw_sub(fw_part_point(g->pose, axis), g->pose.origin);
+                  REQUIRE(fw_dot(shapes[k].shape.axes[0], x) > .999f);
+                  ++children;
+               }
+            REQUIRE(!inspect || children == (alive ? rigs[i].count[j] : 0));
             REQUIRE(fabsf(fw_dot(g->pose.y, g->pose.y) - 1) < .002f);
             REQUIRE(g->pose.origin.z < .33f && g->pose.origin.y > -.01f);
          }
@@ -66,8 +152,8 @@ int main(void)
       for (unsigned j = 0; j < GIB_PIECES; j++)
       {
          fw_part_pose_t pose;
-         REQUIRE(!gibs_pose(&burst[i], j, &pose));
-         Gib *g = &burst[i].pieces[j];
+         REQUIRE(!gibs_pose(burst, j, &pose));
+         Gib *g = &burst->pieces[j];
          if (j < GIB_COUNT && g->pose.origin.y < .17f)
             fell++;
          if (g->mesh == GIB_STAIN)
@@ -81,49 +167,47 @@ int main(void)
    }
    // Isolate the eye to verify that it rebounds from a wall and the floor,
    // spins freely, and eventually rests at its radius.
-   GibBurst *b = &burst[0];
-   gibs_spawn(b, 0, fw_vec3(1, .3f, 0), 0, 0, fw_vec3(0, 0, 1.2f), 42);
-   fw_vec3_t size;
-   unsigned core = 0;
-   while (core < GIB_COUNT && !gib_bounds(0, core, &size))
-      core++;
-   REQUIRE(core < GIB_COUNT);
+   GibBurst *b = &effects[0].visual;
+   gibs_spawn_at(b, 0, fw_vec3(1, .3f, 0), 0, 0, fw_vec3(0, 0, 1.2f), 42, rigs[0].pivot);
+   unsigned core = GIB_EYE;
    Gib *eye = b->pieces + core;
    for (unsigned i = 0; i < GIB_COUNT; i++)
       if (i != core)
          b->pieces[i].pose.origin.x = -2;
-   fragments_release(world, b, 0);
+   REQUIRE(fragments_release(world, &effects[0], &rigs[0], 0));
    bool bounced = false, turned = false, down = false, reflected = false;
    for (unsigned tick = 0; tick < 200; tick++)
    {
-      fragments_step(world);
+      fragments_step(world, gravity, effects, 4);
       turned |= eye->pose.y.y < .96f;
       reflected |= eye->velocity.z < -.1f;
       down |= eye->velocity.y < -1;
       bounced |= down && eye->velocity.y > .1f;
    }
    REQUIRE(turned && reflected && bounced);
-   REQUIRE(fabsf(eye->pose.origin.y - size.x * .5f) < .006f);
-   fragments_clear(world);
-   fragments_step(world);
+   REQUIRE(fabsf(eye->pose.origin.y - rigs[0].shapes[core][0].radius) < .006f);
+   fw_debris_clear(world);
+   fw_debris_step(world);
    REQUIRE(b->tick == 200);
-   fragments_destroy(world);
+   fw_debris_destroy(world);
    // Two overlapping lifetimes on an inclined deck. The oldest set expires
    // while the second still needs both gravity and the original slope.
    fw_map_collider_t slope = box(fw_vec3(0, 0, 0), fw_vec3(20, .2f, 20), NULL);
    slope.axes[0] = fw_vec3(.96f, .28f, 0);
    slope.axes[1] = fw_vec3(-.28f, .96f, 0);
-   world = fragments_create(&slope, fw_vec3(0, -18, 0));
+   world = fragments_create(&slope, gravity, 4);
+   memset(effects, 0, sizeof effects);
    for (unsigned i = 0; i < 2; ++i)
    {
-      gibs_spawn(&burst[i], i, fw_vec3(0, .25f, i * 3.f), .66f, 0, fw_vec3(0, 0, 0), 42);
-      fragments_release(world, &burst[i], .66f);
+      GibBurst *burst = &effects[i].visual;
+      gibs_spawn_at(burst, i, fw_vec3(0, .25f, i * 3.f), .66f, 0, fw_vec3(0, 0, 0), 42, rigs[i].pivot);
+      REQUIRE(fragments_release(world, &effects[i], &rigs[i], .66f));
       for (unsigned step = 0; step < 140; step++)
-         fragments_step(world);
+         fragments_step(world, gravity, effects, 4);
       unsigned stains = 0;
       for (unsigned j = GIB_COUNT; j < GIB_PIECES; j++)
       {
-         const Gib *g = burst[i].pieces + j;
+         const Gib *g = burst->pieces + j;
          if (g->mesh != GIB_STAIN)
             continue;
          REQUIRE(fw_dot(g->pose.y, slope.axes[1]) > .999f);
@@ -131,10 +215,24 @@ int main(void)
          ++stains;
       }
       REQUIRE(stains > 0);
-      REQUIRE(fw_dot(burst[i].pieces[core].pose.origin, slope.axes[1]) > .14f);
+      REQUIRE(fw_dot(burst->pieces[core].pose.origin, slope.axes[1]) > .14f);
    }
-   REQUIRE(burst[0].tick == 2 * GIB_HZ && burst[1].tick == 140);
-   fragments_destroy(world);
+   REQUIRE(effects[0].visual.tick == 2 * GIB_HZ && effects[1].visual.tick == 140);
+   fw_debris_destroy(world);
+   // Saturating the scene leaves the shot accepted and the spray alive.
+   world = fragments_create(&floor, gravity, 1);
+   memset(effects, 0, sizeof effects);
+   for (unsigned i = 0; i < 2; ++i)
+   {
+      gibs_spawn_at(&effects[i].visual, i, fw_vec3(0, 1, 0), 0, 0, (fw_vec3_t){0}, 17, rigs[i].pivot);
+      REQUIRE(fragments_release(world, &effects[i], &rigs[i], 0) == (i == 0));
+   }
+   REQUIRE(!effects[1].id.value && fw_debris_stats(world).bodies == GIB_COUNT);
+   fragments_step(world, gravity, effects, 2);
+   fw_part_pose_t pose;
+   REQUIRE(effects[1].visual.tick == 1 && !gibs_pose(&effects[1].visual, 0, &pose));
+   REQUIRE(gibs_pose(&effects[1].visual, GIB_COUNT, &pose));
+   fw_debris_destroy(world);
    fw_physics_memory_t after = fw_physics_memory();
    REQUIRE(after.allocations - before.allocations == after.frees - before.frees);
    puts("PASS  Free rotation, bounces, slopes, overlapping bursts, settling, expiry and cleanup");

@@ -2,6 +2,10 @@
 #include <assert.h>
 #include <stddef.h>
 
+const char *const gib_names[GIB_MESHES] = {
+   "CrownL", "CrownR", "Eye", "FangL", "FangR", "ForeL", "ForeR", "Husk0", "Husk1", "Blood", "Spark", "Spurt", "Stain"};
+
+#ifdef GIB_STUDY
 typedef struct
 {
    fw_vec3_t pivot;
@@ -10,19 +14,15 @@ typedef struct
 } Shape;
 #include "gib_shapes.inc"
 
-bool gib_bounds(unsigned variant, unsigned piece, fw_vec3_t *size)
+void gibs_spawn(GibBurst *b, unsigned variant, fw_vec3_t feet, float yaw, float ground, fw_vec3_t velocity, uint32_t seed)
 {
-   const Shape *shape = &geometry[variant][piece];
-   *size = fw_vec3(0, 0, 0);
-   for (unsigned i = 0; i < shape->count; i++)
-   {
-      fw_vec3_t p = shape->points[i];
-      size->x = fmaxf(size->x, 2 * fabsf(p.x));
-      size->y = fmaxf(size->y, 2 * fabsf(p.y));
-      size->z = fmaxf(size->z, 2 * fabsf(p.z));
-   }
-   return piece == EYE_INDEX;
+   assert(variant < 4);
+   fw_vec3_t pivots[GIB_COUNT];
+   for (unsigned i = 0; i < GIB_COUNT; ++i)
+      pivots[i] = geometry[variant][i].pivot;
+   gibs_spawn_at(b, variant, feet, yaw, ground, velocity, seed, pivots);
 }
+#endif
 
 static float random01(uint32_t *seed)
 {
@@ -49,6 +49,7 @@ static float ease(float v)
    v = fminf(1, fmaxf(0, v));
    return v * v * (3 - 2 * v);
 }
+#ifdef GIB_STUDY
 // Measure along world down after rotation. A long twig can tip onto an
 // endpoint without resting a whole bounding sphere above the platform.
 static float support(const GibBurst *burst, const Gib *g)
@@ -62,6 +63,16 @@ static float support(const GibBurst *burst, const Gib *g)
       height = fmaxf(height, fw_dot(down, s->points[i]));
    return height * g->size;
 }
+#else
+// Only the standalone flat-stage study approximates support from vertices.
+// In the game solids are posed by Fieldwork and only spray uses advance().
+static float support(const GibBurst *burst, const Gib *g)
+{
+   (void)burst;
+   return g->size;
+}
+#endif
+
 void gibs_scale(GibBurst *b, fw_vec3_t feet, float scale)
 {
    for (unsigned i = 0; i < GIB_PIECES; ++i)
@@ -72,14 +83,15 @@ void gibs_scale(GibBurst *b, fw_vec3_t feet, float scale)
    }
 }
 
-void gibs_spawn(
+void gibs_spawn_at(
     GibBurst *b,
     unsigned variant,
     fw_vec3_t feet,
     float yaw,
     float ground,
     fw_vec3_t velocity,
-    uint32_t seed)
+    uint32_t seed,
+    const fw_vec3_t pivots[GIB_COUNT])
 {
    assert(variant < 4);
    float fan = 6.2831853f * ((seed * 2654435761u) >> 8) / 16777216.f;
@@ -104,14 +116,14 @@ void gibs_spawn(
       if (i < GIB_COUNT)
       {
          g->pose.origin = feet;
-         g->pose.origin = fw_part_point(g->pose, geometry[variant][i].pivot);
+         g->pose.origin = fw_part_point(g->pose, pivots[i]);
          fw_vec3_t arm = fw_sub(g->pose.origin, center);
          az = atan2f(arm.x, arm.z) + .94f * (random01(&seed) - .5f);
          speed = .48f + .67f * random01(&seed);
          lift = .56f + 1.12f * random01(&seed) + 4 * arm.y;
          g->size = 1;
          g->lifetime = 1.38f + .48f * random01(&seed);
-         if (i == EYE_INDEX)
+         if (i == GIB_EYE)
          {
             // A readable, heavier core comes out in front of the shell.
             az = yaw + .61f;
@@ -220,7 +232,7 @@ static void advance(GibBurst *b, fw_vec3_t gravity, GibTrace trace, void *world)
       else
       {
          g->velocity = fw_scale(g->velocity, .55f);
-         g->velocity.y *= i == EYE_INDEX ? -.91f : -.65f;
+         g->velocity.y *= i == GIB_EYE ? -.91f : -.65f;
          g->spin *= -.44f;
          if (++g->hits >= 4 || g->velocity.y < .135f)
          {
@@ -232,10 +244,13 @@ static void advance(GibBurst *b, fw_vec3_t gravity, GibTrace trace, void *world)
    }
 }
 
+#ifdef GIB_STUDY
 void gibs_step(GibBurst *b)
 {
    advance(b, fw_vec3(0, -9.81f, 0), NULL, NULL);
 }
+
+#endif
 
 void gibs_step_spray(GibBurst *b, fw_vec3_t gravity, GibTrace trace, void *world)
 {

@@ -1,27 +1,23 @@
 #pragma once
 #include "burrlings/gibs.h"
+#include "fieldwork/debris.h"
 
-typedef struct FragmentWorld FragmentWorld;
-struct fw_map_collider_t;
+// Only the nine solid visuals participate. Effects keep their own lifetimes.
 typedef struct
 {
-   fw_part_pose_t pose;
-   fw_vec3_t half_size;
-   bool sphere;
-} FragmentCollider;
+   fw_vec3_t pivot[GIB_COUNT];
+   fw_shape_t shapes[GIB_COUNT][FW_SHAPES_PER_BODY];
+   unsigned count[GIB_COUNT];
+} GibRig;
 
-#ifdef __cplusplus
-extern "C"
+typedef struct
 {
-#endif
-   FragmentWorld *fragments_create(const struct fw_map_collider_t *map, fw_vec3_t gravity);
-   void fragments_destroy(FragmentWorld *world);
-   void fragments_clear(FragmentWorld *world);
-   // Burst storage belongs to the caller and must survive until expiry or clear.
-   void fragments_release(FragmentWorld *world, GibBurst *burst, float yaw);
-   void fragments_step(FragmentWorld *world);
-   // Read a live solver shape. Part meshes shrink independently near expiry.
-   bool fragment_collider(const FragmentWorld *world, const GibBurst *burst, unsigned piece, FragmentCollider *out);
-#ifdef __cplusplus
-}
-#endif
+   GibBurst visual;
+   fw_debris_burst_id_t id;
+   bool active;
+} FragmentBurst;
+
+bool fragments_rig(GibRig *rig, const fw_part_colliders_t *parts[GIB_COUNT]);
+fw_debris_t *fragments_create(const struct fw_map_collider_t *map, fw_vec3_t gravity, unsigned slots);
+bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *rig, float yaw);
+void fragments_step(fw_debris_t *scene, fw_vec3_t gravity, FragmentBurst *effects, unsigned count);

@@ -7,14 +7,16 @@ RELAY := $(ENGINE_DIR)/src/relay
 GLSLC ?= $(if $(wildcard $(ENGINE_DIR)/.sdk/bin/glslc),$(ENGINE_DIR)/.sdk/bin/glslc,glslc)
 SDL_LIBS ?= $(shell pkg-config --libs sdl3 2>/dev/null || echo "$(ENGINE_DIR)/.sdk/lib/libSDL3.a")
 CPPFLAGS += -I$(ENGINE_DIR)/src -I$(KIT) -I$(OUT)
+# The headless physics adapter consumes only the installed C API.
+$(OUT)/physics_check.o $(OUT)/fragments.o $(OUT)/game-gibs.o: CPPFLAGS := -I$(SDK)/include
 # GPU capture accesses the SDK's renderer struct, which omits debug fields in release.
 ifneq ($(filter release release-%,$(notdir $(SDK))),)
 CPPFLAGS += -DNDEBUG
 endif
 CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
 LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
-COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o workshop.o arsenal.o hands.o pursuit.o collider_overlay.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
-SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/colliders.frag.spv $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
+COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o workshop.o arsenal.o hands.o pursuit.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
+SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
 GUNS := $(addprefix $(OUT)/assets/,forge.glb lever.glb shotgun.glb sidearm.glb revolver.glb melee.glb throwable.glb)
@@ -41,13 +43,8 @@ $(OUT)/catalog.inc: $(KIT)/compile_catalog.py $(wildcard $(KIT)/recipes/*.json $
 	@mkdir -p $(@D)
 	python3 $< $(KIT)/recipes $@ --assets $(KIT)/assets
 $(OUT)/weapon.o: $(OUT)/catalog.inc
-$(OUT)/fragments.o: fragments.cpp Makefile
+$(OUT)/game-gibs.o: burrlings/gibs.c Makefile
 	@mkdir -p $(@D)
-	$(CXX) $(CPPFLAGS) -I$(ENGINE_DIR)/vendor/qu3e/src $(CXXFLAGS) -std=c++17 -g -O2 -fno-rtti -fno-exceptions -MMD -MP -c $< -o $@
-$(OUT)/gib_shapes.inc: burrlings/gib_shapes.py $(wildcard burrlings/assets/gibs/*.glb)
-	@mkdir -p $(@D)
-	cd burrlings && python3 gib_shapes.py "$(abspath $@)"
-$(OUT)/game-gibs.o: burrlings/gibs.c $(OUT)/gib_shapes.inc Makefile
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 $(OUT)/assets/burrlings/%.glb: burrlings/assets/%.glb
 	@mkdir -p $(@D)
@@ -75,7 +72,7 @@ $(OUT)/shaders/%.frag.spv: shaders/%.frag
 $(OUT)/shaders/%.frag.spv: $(KIT)/comic/%.frag
 	@mkdir -p $(@D)
 	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -MD -MF $@.d -o $@ $<
-$(OUT)/shaders/%.spv: $(SDK)/shaders/%.spv
+$(OUT)/shaders/%.spv: $(SDK)/shaders/%.spv Makefile
 	@mkdir -p $(@D)
 	@cp $< $@
 $(OUT)/assets/%.glb: assets/%.glb
@@ -87,7 +84,10 @@ $(GUNS): $(OUT)/assets/%.glb: $(KIT)/assets/%.glb
 $(OUT)/assets/%: $(ENGINE_DIR)/assets/%
 	@mkdir -p $(@D)
 	cp $< $@
--include $(wildcard $(OUT)/*.d $(OUT)/shaders/*.d)
+# A shader can move from a game override to the SDK between builds.
+# Only load dependency files for sources we still compile locally.
+LOCAL_FRAGMENTS := $(notdir $(wildcard shaders/*.frag $(KIT)/comic/*.frag)) pbr_skinned.frag pbr_map.frag
+-include $(wildcard $(OUT)/*.d) $(addprefix $(OUT)/shaders/,$(addsuffix .spv.d,$(sort $(LOCAL_FRAGMENTS))))
 
 check-routes: $(OUT)/check
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --shed
@@ -120,8 +120,8 @@ package: all $(OUT)/assets/ui/FONT-LICENSE $(OUT)/assets/audio/CREDITS.md $(addp
 .PHONY: physics-check
 $(OUT)/physics-check: $(OUT)/physics_check.o $(OUT)/fragments.o $(OUT)/game-gibs.o $(SDK)/libfieldwork.a
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
-physics-check: $(OUT)/physics-check
-	./$(OUT)/physics-check
+physics-check: $(OUT)/physics-check $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS))
+	cd $(OUT) && ./physics-check
 
 .PHONY: impacts impact-video
 impacts: $(OUT)/check
@@ -132,6 +132,16 @@ impact-video:
 	@test -f $(OUT)/impacts/0491.png || { echo "Incomplete impact capture"; exit 1; }
 	mkdir -p examples
 	ffmpeg -loglevel error -y -framerate 60 -i $(OUT)/impacts/%04d.png -vf "setpts='if(lt(N,72),N,72+2*(N-72))',fps=60" -an -c:v libx264 -crf 17 -pix_fmt yuv420p -movflags +faststart examples/burrling-physics.mp4
+
+# A private asset root keeps the ordinary nine-shape kit unchanged.
+.PHONY: compound
+compound: $(OUT)/check $(OUT)/physics-check
+	mkdir -p $(OUT)/compound/colliders
+	cp -r $(OUT)/assets $(OUT)/shaders $(OUT)/compound/
+	blender -b --factory-startup -noaudio burrlings/burrlings.blend -t 4 --python-exit-code 1 -P "$(abspath burrlings/compound.py)" -- "$(abspath $(OUT)/compound)"
+	cp $(OUT)/compound/assets/gibs/Briar.glb $(OUT)/compound/assets/burrlings/gibs/
+	cd $(OUT)/compound && ../physics-check --compound && DHOP=0 SDL_AUDIO_DRIVER=dummy ../check --collider-sheet
+	python3 art/collider_reel.py "$(OUT)/compound" "$(OUT)/compound" --sheets-only
 
 .PHONY: colliders
 colliders: $(OUT)/check

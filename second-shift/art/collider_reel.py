@@ -1,10 +1,10 @@
-"""Label the Fieldwork captures with dimensions reported by qu3e."""
+"""Label the Fieldwork captures with dimensions reported by the solver."""
 from pathlib import Path
 from subprocess import run
 import sys
 
 capture = Path(sys.argv[1]) / 'colliders'
-output = Path('examples')
+output = Path(sys.argv[2]) if len(sys.argv)>2 else Path('examples')
 output.mkdir(exist_ok=True)
 breeds = ['Briar', 'Ripsaw', 'Hoarfrost', 'Nightbloom']
 names = dict(Husk0='Shell A', Husk1='Shell B', Eye='Eye',
@@ -22,25 +22,33 @@ def label(text, x, y, size, color=white, face='Ubuntu-M'):
 
 def sheet(i, name):
     # 1440 x 1080 orthographic capture, identical scale across all nine parts.
+    rows = [row.split() for row in (capture / f'sheet{i}.txt').read_text().splitlines()]
+    boxes = sum(r[1]=='box' for r in rows)
+    spheres = len(rows) - boxes
     ops = ['pad=1440:1216:0:136:0x0c202b',
            label(f'SECOND SHIFT   /   BURRLINGS      {i+1:02d}   —   04', 47, 44, 19, silver, 'UbuntuMono-B'),
            label(f'{name}   /   Gib colliders', 44, 104, 46),
-           label('8 BOXES', 1000, 59, 23, mint, 'UbuntuMono-B'),
-           label('1 SPHERE', 1142, 59, 23, gold, 'UbuntuMono-B'),
+           label(f'{boxes} BOXES', 982, 59, 23, mint, 'UbuntuMono-B'),
+           label(f'{spheres} SPHERE' + ('S' if spheres!=1 else ''), 1142, 59, 23, gold, 'UbuntuMono-B'),
            label('Local X × Y × Z   /   centimetres', 1000, 98, 21, silver, 'Ubuntu-R')]
     for x in [480, 960]:
         ops.append(f'drawbox=x={x}:y=157:w=1:h=1038:c=0x84b3c5@0.38:t=fill')
     for y in [496, 856]:
         ops.append(f'drawbox=x=26:y={y}:w=1388:h=1:c=0x84b3c5@0.38:t=fill')
-    rows = (capture / f'sheet{i}.txt').read_text().splitlines()
-    for j, row in enumerate(rows):
-        part, shape, x, y, z = row.split()
-        ball = shape == 'sphere'
-        dims = f'Ø {x}' if ball else f'{x} × {y} × {z}'
+    for j, part in enumerate(dict.fromkeys(r[0] for r in rows)):
+        children = [r[1:] for r in rows if r[0]==part]
         cx = f'{240+480*(j%3)}-tw/2'
         baseline = 136+360*(j//3)+296
         ops.append(label(names[part], cx, baseline, 26))
-        ops.append(label(dims, cx, baseline+34, 23, gold if ball else mint, 'UbuntuMono-R'))
+        for k, (shape,x,y,z) in enumerate(children):
+            ball = shape == 'sphere'
+            dims = f'Ø {x}' if ball else f'{x} × {y} × {z}'
+            if len(children) <= 2:
+                ops.append(label(dims, cx, baseline+31+23*k, 21, gold if ball else mint, 'UbuntuMono-R'))
+            else:
+                col, row = k%2, k//2
+                left = 480*(j%3) + 12 + col*234
+                ops.append(label(dims,left,baseline-170+20*row,14,gold if ball else mint,'UbuntuMono-R'))
     run(['ffmpeg', '-v', 'error', '-y', '-i', capture / f'sheet{i}.png',
          '-vf', ','.join(ops), '-frames:v', '1', output / f'colliders-{name.lower()}.png'], check=True)
 
@@ -63,4 +71,5 @@ def video():
 
 for index, breed in enumerate(breeds):
     sheet(index, breed)
-video()
+if '--sheets-only' not in sys.argv:
+    video()

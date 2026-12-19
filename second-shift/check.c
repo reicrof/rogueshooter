@@ -402,6 +402,7 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
    unsigned i = opening ? 0 : (test->frame - OPENING) / CLOSEUP;
    unsigned frame = opening ? test->frame : (test->frame - OPENING) % CLOSEUP;
    Burrling *b = &test->station.habitat->animals[i];
+   GibBurst *burst = &test->station.habitat->effects[i].visual;
    if (test->record)
    {
       char path[80];
@@ -439,17 +440,17 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
    if (frame == 51)
    {
       CHECK(!test->station.show_colliders || test->capture_target == 1);
-      CHECK(b->released && b->burst.tick > 0 && r->hits == i + 1 && r->shots == r->hits);
+      CHECK(b->released && burst->tick > 0 && r->hits == i + 1 && r->shots == r->hits);
       CHECK(r->room->living == 2 && test->station.shift.tickets == 0);
       CHECK(!fw_entity_lookup(g->entities, b->id).object);
-      printf("Impact %u: %u physics steps, %u visible parts\n", i, b->burst.tick, info.parts_visible);
+      printf("Impact %u: %u physics steps, %u visible parts\n", i, burst->tick, info.parts_visible);
    }
    if (!opening && frame == CLOSEUP - 1)
    {
       unsigned below = 0, on_panel = 0;
       for (unsigned j = 0; j < GIB_PIECES; j++)
       {
-         const Gib *p = b->burst.pieces + j;
+         const Gib *p = burst->pieces + j;
          below += j < GIB_COUNT && p->pose.origin.y < .4f;
          on_panel += p->mesh == GIB_STAIN && p->pose.y.x > .99f && fabsf(p->pose.origin.x + 11.6515f) < .003f;
       }
@@ -461,17 +462,26 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
    if (opening && frame == OPENING - 1)
    {
       station_module().event(g, &(fw_game_event_t){.type = FW_GAME_KEY_DOWN, .action = PAUSE});
-      unsigned frozen = b->burst.tick;
+      unsigned frozen = burst->tick;
       station_module().fixed_update(g, fw_game_paused(g));
-      CHECK(b->burst.tick == frozen);
+      CHECK(burst->tick == frozen);
       station_module().event(g, &(fw_game_event_t){.type = FW_GAME_KEY_DOWN, .action = RESTART});
-      CHECK(!b->struck && !b->released && b->burst.tick == 0 && !r->shots);
+      CHECK(!b->struck && !b->released && burst->tick == 0 && !r->shots);
       test->tour = true;
       test->station.pacified = true;
    }
    if (++test->frame == OPENING + BURRLINGS * CLOSEUP)
    {
-      CHECK(test->station.habitat->animals[0].burst.tick == 2 * GIB_HZ);
+      Habitat *h = test->station.habitat;
+      CHECK(h->effects[0].visual.tick == 2 * GIB_HZ);
+      // Simulate the restore hook while a burst is active. The host cache
+      // must be rebuilt even if the previous address is no longer valid.
+      CHECK(fw_debris_stats(h->physics).bodies);
+      Burrling *actors = h->animals;
+      h->animals = NULL;
+      station_module().checkpoint_restored(g, test->station.shift.relay.encounter);
+      CHECK(h->animals == actors && actors[i].released && !h->effects[i].active);
+      CHECK(!fw_debris_stats(h->physics).bodies);
       puts("PASS  Carbine hits, pause, mid-burst restart, all four variants, progression unchanged");
       fw_game_exit(g, 0);
    }
@@ -492,10 +502,12 @@ static void arrange(fw_game_t *g)
 {
    Run *test = g->state;
    Habitat *h = test->station.habitat;
-   fragments_clear(h->physics);
-   GibBurst *b = &h->animals[test->frame].burst;
+   fw_debris_clear(h->physics);
+   FragmentBurst *effect = &h->effects[test->frame];
+   GibBurst *b = &effect->visual;
+   const GibRig *rig = &test->station.rigs[test->frame];
    const float yaw = .54f;
-   gibs_spawn(b, test->frame, fw_vec3(0, 0, 0), yaw, 0, fw_vec3(0, 0, 0), 1);
+   gibs_spawn_at(b, test->frame, (fw_vec3_t){0}, yaw, 0, (fw_vec3_t){0}, 1, rig->pivot);
    fw_view_t view = fw_game_play_view(g, 1);
    fw_vec3_t center = fw_add(view.camera.eye, fw_scale(view.forward, 2));
    for (int k = 0; k < GIB_COUNT; k++)
@@ -504,7 +516,18 @@ static void arrange(fw_game_t *g)
       float y = (1 - k / 3 + .108f) * view.half_height * (2.f / 3);
       b->pieces[sheet_order[k]].pose.origin = fw_add(center, fw_add(fw_scale(view.right, x), fw_scale(view.up, y)));
    }
-   fragments_release(h->physics, b, yaw);
+   CHECK(fragments_release(h->physics, effect, rig, yaw));
+   // Crossing a uniform-block boundary must append a second pass, and a
+   // rejected request must preserve the previously assembled chain.
+   fw_debris_shape_t repeated[65];
+   CHECK(fw_debris_shapes(h->physics, effect->id, repeated, 1) >= GIB_COUNT);
+   for (unsigned i = 1; i < 65; ++i)
+      repeated[i] = repeated[0];
+   fw_frame_overlay_t probe = {0};
+   CHECK(fw_renderer_collider_overlay(g->renderer, g->frame, &view, &probe, repeated, 65));
+   CHECK(probe.post.count == 2);
+   CHECK(!fw_renderer_collider_overlay(g->renderer, g->frame, &view, &probe, repeated, FW_DEBRIS_MAX_SHAPES + 1));
+   CHECK(probe.post.count == 2);
 }
 
 static bool start_sheet(fw_game_t *g)
@@ -520,7 +543,7 @@ static void sheet_scene(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
 {
    const Run *test = ctx->state;
    const Station *s = &test->station;
-   const GibBurst *b = &s->habitat->animals[test->frame].burst;
+   const GibBurst *b = &s->habitat->effects[test->frame].visual;
    static const fw_environment_t env = {.atmosphere_tint = {.096f, .211f, .266f}};
    scene->environment = &env;
    fw_part_batch_t *parts = fw_alloc_push_struct_array(ctx->frame, fw_part_batch_t, GIB_COUNT);
@@ -539,14 +562,21 @@ static void sheet_frame(fw_game_t *g, fw_frame_info_t info)
    snprintf(path, sizeof path, "colliders/sheet%u.txt", test->frame);
    FILE *f = fopen(path, "w");
    CHECK(f);
+   fw_debris_shape_t shapes[GIB_COUNT * FW_SHAPES_PER_BODY];
+   unsigned n = fw_debris_shapes(h->physics, h->effects[test->frame].id, shapes, GIB_COUNT * FW_SHAPES_PER_BODY);
+   CHECK(n >= GIB_COUNT && n <= GIB_COUNT * FW_SHAPES_PER_BODY);
    for (unsigned k = 0; k < GIB_COUNT; k++)
-   {
-      unsigned i = sheet_order[k];
-      FragmentCollider c;
-      CHECK(fragment_collider(h->physics, &h->animals[test->frame].burst, i, &c));
-      fw_vec3_t size = fw_scale(c.half_size, 200);
-      fprintf(f, "%s %s %.1f %.1f %.1f\n", gib_names[i], c.sphere ? "sphere" : "box", size.x, size.y, size.z);
-   }
+      for (unsigned j = 0; j < n; ++j)
+      {
+         unsigned i = sheet_order[k];
+         if (shapes[j].key != i)
+            continue;
+         const fw_shape_t *c = &shapes[j].shape;
+         bool sphere = c->type == FW_COLLIDER_SPHERE;
+         float d = c->radius * 2;
+         fw_vec3_t size = fw_scale(sphere ? fw_vec3(d, d, d) : c->size, 100);
+         fprintf(f, "%s %s %.1f %.1f %.1f\n", gib_names[i], sphere ? "sphere" : "box", size.x, size.y, size.z);
+      }
    CHECK(!fclose(f));
    if (++test->frame == BURRLINGS)
       fw_game_exit(g, 0);

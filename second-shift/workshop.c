@@ -92,7 +92,10 @@ static void retire(fw_game_t *g, Burrling *b)
 {
    fw_entity_request_destroy(g->entities, b->id);
    b->released = true;
-   b->burst.tick = 2 * GIB_HZ;
+   Habitat *h = ((Station *)g->state)->habitat;
+   FragmentBurst *effect = &h->effects[b - h->animals];
+   fw_debris_remove(h->physics, effect->id);
+   *effect = (FragmentBurst){0};
 }
 
 static void restore(fw_game_t *g)

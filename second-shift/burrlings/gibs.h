@@ -4,6 +4,7 @@
 // No renderer pointers in the simulation. One instance per destroyed creature.
 enum
 {
+   GIB_EYE = 2,
    GIB_COUNT = 9,
    GIB_BLOOD = GIB_COUNT,
    GIB_SPARK,
@@ -50,10 +51,10 @@ extern "C"
    void gibs_step(GibBurst *burst);
    bool gibs_pose(const GibBurst *burst, unsigned piece, fw_part_pose_t *out);
 
-   // Full local bounds of the authored fragment. Returns true for a round core.
-   bool gib_bounds(unsigned variant, unsigned piece, fw_vec3_t *size);
+   void gibs_spawn_at(GibBurst *burst, unsigned variant, fw_vec3_t feet, float yaw, float ground,
+                      fw_vec3_t velocity, uint32_t seed, const fw_vec3_t pivots[GIB_COUNT]);
 
-   // The game advances the solids with qu3e, sweeping the lighter spray against
+   // The game advances the solids with Fieldwork, sweeping the lighter spray against
    // the same scenery. The standalone study keeps its flat stage via gibs_step.
    typedef bool (*GibTrace)(void *world, fw_vec3_t from, fw_vec3_t to, fw_vec3_t *point, fw_vec3_t *normal);
    void gibs_step_spray(GibBurst *burst, fw_vec3_t gravity, GibTrace trace, void *world);

@@ -123,6 +123,26 @@ def liquid(pieces):
         stain(*pt,7)
 
 
+def collision_children(breed, part):
+    """Author helpers relative to the recentered part, in Blender axes."""
+    collection=bpy.data.collections.get(f'Colliders.{breed}.{part.name}')
+    if not collection:
+        return
+    if part.name in EFFECTS:
+        raise ValueError(f'{collection.name}: effects have no rigid bodies')
+    for original in sorted(collection.objects, key=lambda obj:obj.name):
+        if (original.type!='MESH' or original.parent or original.modifiers
+                or original.constraints or original.data.shape_keys
+                or not original.name.startswith(('COL_BOX_', 'COL_SPHERE_'))):
+            raise ValueError(f'{collection.name}/{original.name}: expected an unparented static COL_BOX_ or COL_SPHERE_ mesh')
+        child=bpy.data.objects.new(original.name, original.data.copy())
+        bpy.context.collection.objects.link(child)
+        child.parent=part
+        child.matrix_local=original.matrix_basis.copy()
+        child.select_set(True)
+        yield child
+
+
 def fracture(folder,source):
     rig=source.parent
     action=rig.animation_data.action
@@ -190,9 +210,10 @@ def fracture(folder,source):
         if name in EFFECTS:obj.scale=(.000001,)*3
         objects.append(obj)
         obj.select_set(True)
+        objects.extend(collision_children(source.name, obj))
     bpy.context.view_layer.objects.active=objects[0]
     dest=folder/'gibs'
-    dest.mkdir(exist_ok=True)
+    dest.mkdir(exist_ok=True, parents=True)
     status=bpy.ops.export_scene.gltf(filepath=str(dest/(source.name+'.glb')),export_format='GLB',
         use_selection=True,export_yup=True,export_skins=False,export_animations=False,
         export_morph=False,export_image_format='AUTO')

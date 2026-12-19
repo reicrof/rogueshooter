@@ -21,7 +21,11 @@ def split(columns):
 
 def bake(program,k,breed):
     data,blob=load(Path('assets/gibs')/(breed+'.glb'))
-    meshes={n['name']:n['mesh'] for n in data['nodes']}
+    # No helper nodes or meshes in the portable animation.
+    visible=[n for n in data['nodes'] if 'mesh' in n and not n['name'].startswith('COL_')]
+    used=sorted({n['mesh'] for n in visible})
+    data['meshes']=[data['meshes'][i] for i in used]
+    meshes={n['name']:used.index(n['mesh']) for n in visible}
     nodes=[]
     data['nodes']=nodes
     anim={'name':'Explosion','samplers':[],'channels':[]}

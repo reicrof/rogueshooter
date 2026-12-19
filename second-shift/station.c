@@ -1,5 +1,5 @@
 #include "station.h"
-#include "collider_overlay.h"
+#include "fieldwork/log.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -19,9 +19,24 @@ static const struct
     {1, {.83f, 0, 2.62f}, -.16f},
 };
 
+static void clear_effects(Habitat *h)
+{
+   fw_debris_clear(h->physics);
+   memset(h->effects, 0, sizeof h->effects);
+}
+
+static void restored(fw_game_t *g, void *root)
+{
+   (void)root;
+   Station *s = g->state;
+   Habitat *h = s->habitat;
+   h->animals = fw_world_resolve(g->level, h->animal_records);
+   clear_effects(h);
+}
+
 static bool populate(Habitat *h, RelayEncounter *e)
 {
-   fragments_clear(h->physics);
+   clear_effects(h);
    for (unsigned i = 0; i < ROOSTS; i++)
    {
       Burrling *b = &h->animals[i];
@@ -49,6 +64,7 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
    RelayEncounter *e = map->data;
    Habitat *h = map->host = fw_alloc_push_struct(map->storage, Habitat);
    h->animals = fw_world_array(map->level, Burrling, ROOSTS);
+   h->animal_records = fw_world_ref(map->level, h->animals);
    // The walking colliders stop at the masonry. Include the visible trim
    // at the two roosts from canteen() and engine_room() in create_shift.py.
    fw_map_collider_t panel = {
@@ -62,8 +78,8 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
        .size = {3.012f, .079f, 1.013f},
        .axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
    const fw_map_collider_t *solids = !strcmp(e->level.start->name, "Test shed") ? fw_map_colliders(map->asset) : &top;
-   h->physics = fragments_create(solids, fw_physics_gravity(e->world));
-   return populate(h, e);
+   h->physics = fragments_create(solids, fw_physics_gravity(e->world), ROOSTS);
+   return h->physics && populate(h, e);
 }
 
 static void activate(fw_game_t *g, const fw_game_map_t *map)
@@ -79,7 +95,7 @@ static void release(fw_game_map_t *map)
 {
    Habitat *h = map->host;
    if (h)
-      fragments_destroy(h->physics);
+      fw_debris_destroy(h->physics);
    relay_module.maps->release(map);
 }
 
@@ -110,6 +126,14 @@ static bool start(fw_game_t *g)
       for (unsigned j = 0; j < GIB_MESHES; j++)
          if (!(s->parts[i][j] = fw_part_find(lib, gib_names[j])))
             return false;
+      const fw_part_colliders_t *solids[GIB_COUNT];
+      for (unsigned j = 0; j < GIB_COUNT; ++j)
+         solids[j] = fw_part_colliders(s->parts[i][j]);
+      if (!fragments_rig(&s->rigs[i], solids))
+      {
+         fw_log(FW_LOG_ERROR, "station", "Invalid fragment dimensions in %s", path);
+         return false;
+      }
    }
    return true;
 }
@@ -148,7 +172,7 @@ static void update(fw_game_t *g, bool paused)
    Habitat *h = s->habitat;
    _Static_assert(GIB_HZ % FW_TICK_RATE == 0, "whole physics substeps required");
    for (unsigned i = 0; i < GIB_HZ / FW_TICK_RATE; i++)
-      fragments_step(h->physics);
+      fragments_step(h->physics, fw_physics_gravity(relay->encounter->world), h->effects, ROOSTS);
 
    for (unsigned i = 0; i < ROOSTS; i++)
    {
@@ -158,16 +182,13 @@ static void update(fw_game_t *g, bool paused)
       if (b->struck && (r->time.game_ticks - b->struck) * FW_TICK_DT >= s->burst[b->breed]->duration)
       {
          b->released = true;
-         gibs_spawn(
-             &b->burst,
-             b->breed,
-             b->feet,
-             b->yaw,
-             b->feet.y,
-             b->impact,
-             (uint32_t)(relay->seed + b->struck * 7919 + i));
-         gibs_scale(&b->burst, b->feet, scale);
-         fragments_release(h->physics, &b->burst, b->yaw);
+         FragmentBurst *effect = &h->effects[i];
+         const GibRig *rig = &s->rigs[b->breed];
+         gibs_spawn_at(&effect->visual, b->breed, b->feet, b->yaw, b->feet.y, b->impact,
+                       (uint32_t)(relay->seed + b->struck * 7919 + i), rig->pivot);
+         gibs_scale(&effect->visual, b->feet, scale);
+         if (!fragments_release(h->physics, effect, rig, b->yaw))
+            fw_log(FW_LOG_WARNING, "station", "Debris unavailable, continuing with spray only");
       }
    }
    pursuit_step(g);
@@ -200,7 +221,8 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       bool nearby = fw_dot(offset, offset) < 36.f;
       if (b->released)
       {
-         if (b->burst.tick >= 2 * GIB_HZ)
+         const FragmentBurst *effect = &s->habitat->effects[i];
+         if (!effect->active)
             continue;
          fw_part_pose_t *poses = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, GIB_PIECES);
          unsigned n = 0;
@@ -208,7 +230,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
          {
             unsigned first = n;
             for (unsigned j = 0; j < GIB_PIECES; j++)
-               if (b->burst.pieces[j].mesh == mesh && gibs_pose(&b->burst, j, &poses[n]))
+               if (effect->visual.pieces[j].mesh == mesh && gibs_pose(&effect->visual, j, &poses[n]))
                   ++n;
             if (n > first && nearby && mesh < GIB_COUNT && scene->light_count < FW_MAX_VISIBLE_LIGHTS)
             {
@@ -286,7 +308,17 @@ static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *
    {
       fw_ui_canvas_t *hud = &s->shift.relay.hud;
       fw_ui_text(hud, 26, s->lab.active ? hud->height - 105 : 96, FW_UI_BODY, 16, 1, 0x73ffe1ff, "B  /  Gib colliders");
-      collider_overlay(g, view, out);
+      fw_debris_t *physics = s->habitat->physics;
+      unsigned count = fw_debris_stats(physics).shapes;
+      if (!count)
+         return;
+      fw_debris_shape_t *items = fw_alloc_push_struct_array(g->frame, fw_debris_shape_t, count);
+      if (fw_debris_shapes(physics, (fw_debris_burst_id_t){0}, items, count) != count ||
+          !fw_renderer_collider_overlay(g->renderer, g->frame, view, out, items, count))
+      {
+         s->show_colliders = false;
+         fw_log(FW_LOG_ERROR, "station", "Cannot show all %u fragment colliders", count);
+      }
    }
 }
 
@@ -296,6 +328,7 @@ fw_game_module_t station_module(void)
    fw_game_module_t m = shift_module();
    m.state_size = sizeof(Station);
    m.maps = &maps;
+   m.checkpoint_restored = restored;
    m.init = start;
    m.event = event;
    m.fixed_update = update;

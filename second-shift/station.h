@@ -32,13 +32,14 @@ typedef struct
    float yaw;
    uint64_t struck;
    bool released;
-   GibBurst burst;
 } Burrling;
 
 typedef struct
 {
-   FragmentWorld *physics;
+   fw_debris_t *physics;
+   FragmentBurst effects[ROOSTS];
    Burrling *animals;
+   fw_world_ref_t animal_records;
 } Habitat;
 
 // Host-owned so replacing the live map never loses the return point.
@@ -85,7 +86,7 @@ typedef struct
    Habitat *habitat;
    Arsenal arsenal;
    bool show_colliders, pacified;
-   fw_post_shader_t collider_shader;
+   GibRig rigs[BURRLINGS];
    const fw_animated_model_t *model[BURRLINGS];
    const fw_animation_clip_t *motion[BURRLINGS][BEHAVIORS], *burst[BURRLINGS];
    const fw_part_t *parts[BURRLINGS][GIB_MESHES];

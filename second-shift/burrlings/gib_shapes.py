@@ -61,7 +61,7 @@ def header(path):
     names=None
     for breed in BREEDS:
         glb,blob=load(Path('assets/gibs')/(breed+'.glb'))
-        nodes=glb['nodes']
+        nodes=[n for n in glb['nodes'] if not n['name'].startswith('COL_')]
         nodes.sort(key=lambda n:(n['name'] in FX,n['name']))
         ids=[n['name'] for n in nodes]
         if names is None:names=ids
@@ -82,8 +82,8 @@ def header(path):
             assert 2<len(boundary)<=48 and max(abs(x) for p in points for x in p)<.23
             lines.append('{'+vec(n['translation'])+',%d,{'%len(boundary)+','.join(map(vec,boundary))+'}},')
         lines.append('},')
-    lines.extend(['};','const char *const gib_names[GIB_MESHES]={'+','.join(map(json.dumps,names))+'};',
-                  'enum { EYE_INDEX=%d };'%names.index('Eye')])
+    assert names[:9]==['CrownL','CrownR','Eye','FangL','FangR','ForeL','ForeR','Husk0','Husk1']
+    lines.append('};')
     Path(path).write_text('\n'.join(lines)+'\n')
 
 

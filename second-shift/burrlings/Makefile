@@ -22,8 +22,8 @@ $(OUT)/eye_contacts.inc: contacts.py $(wildcard assets/*.glb)
 $(OUT)/gib_shapes.inc: gib_shapes.py $(wildcard assets/gibs/*.glb)
 	mkdir -p $(OUT)
 	python3 $< $@
-$(OUT)/gibs.o: gibs.c gibs.h $(OUT)/gib_shapes.inc
-	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I$(OUT) -I$(FW)/src -c $< -o $@
+$(OUT)/gibs.o: gibs.c gibs.h $(OUT)/gib_shapes.inc Makefile
+	$(CC) -DGIB_STUDY -std=gnu11 -O2 -Wall -Wextra -Werror -I$(OUT) -I$(FW)/src -c $< -o $@
 $(OUT)/burrlings.o: study.c gibs.h ../shift.h Makefile $(OUT)/eye_contacts.inc
 	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -Werror -I$(OUT) -I.. -I../../weapon-kit -I$(FW)/src $(SDL_INCLUDE) -c $< -o $@
 $(OUT)/burr/burrlings: $(addprefix $(OUT)/,burrlings.o gibs.o play.o encounter.o level.o view.o weapon.o shift.o) $(FW)/build/debug/libfieldwork.a | stage
