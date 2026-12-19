@@ -60,6 +60,7 @@ static void remember(fw_game_t *g)
    p->paused = fw_game_paused(g);
    p->menu = s->shift.relay.menu;
    p->colliders = s->show_colliders;
+   p->quiet_use = s->shift.quiet_use;
    p->kit = s->arsenal.kit;
    p->rooms = e->level.room_count;
    p->wardens = e->level.warden_count;
@@ -123,6 +124,7 @@ static void restore(fw_game_t *g)
    e->run.room = e->level.rooms + p->room;
    s->arsenal.kit = p->kit;
    s->show_colliders = p->colliders;
+   s->shift.quiet_use = p->quiet_use;
    s->shift.tickets = p->tickets;
    s->shift.phone = p->phone;
    s->shift.relay.menu = p->menu;
@@ -187,7 +189,7 @@ void workshop_setup(fw_game_t *g)
       b->breed = pick == PACK ? i : pick - 1;
       b->feet = b->previous = pick == PACK ? positions[i] : fw_vec3(0, .01f, 1.65f);
       b->room = e->level.start;
-      b->yaw = atan2f(-b->feet.x, 5.95f - b->feet.z);
+      b->previous_yaw = b->yaw = atan2f(-b->feet.x, 5.95f - b->feet.z);
       b->ready = 20 + i * 5;
    }
 }
@@ -327,6 +329,9 @@ static void apply(fw_game_t *g)
                if (!b->struck && !b->released)
                {
                   b->previous = b->feet;
+                  b->previous_yaw = b->yaw;
+                  b->from_behavior = b->behavior;
+                  b->from_since = b->since;
                   b->behavior = WATCHING;
                   b->since = r->time.game_ticks;
                }

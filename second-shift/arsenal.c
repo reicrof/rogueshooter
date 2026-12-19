@@ -47,23 +47,34 @@ bool arsenal_init(fw_game_t *g)
          return false;
    }
    const fw_part_library_t *hands = fw_renderer_load_parts(g->renderer, "assets/gloves.glb");
-   static const char *const names[HAND_PARTS] = {"Grip", "Trigger", "Cradle", "Sleeve", "Load", "Flash"};
+   static const char *const names[HAND_PARTS] = {"Grip", "Cradle", "Sleeve", "Upper", "Load", "Carrier", "Flash"};
    if (!hands)
       return false;
    for (unsigned i = 0; i < HAND_PARTS; i++)
       if (!(a->hands[i] = fw_part_find(hands, names[i])))
          return false;
-   return true;
+   a->open = fw_part_weight(a->hands[GRIP], "Open");
+   a->pull = fw_part_weight(a->hands[GRIP], "Pull");
+   a->fist = fw_part_weight(a->hands[GRIP], "Fist");
+   a->release = fw_part_weight(a->hands[CRADLE], "Open");
+   a->pinch = fw_part_weight(a->hands[CRADLE], "Pinch");
+   return a->open >= 0 && a->pull >= 0 && a->fist >= 0 && a->release >= 0 && a->pinch >= 0;
 }
 
 void arsenal_select(Loadout *k, Slot slot, uint64_t tick)
 {
    if (slot >= SLOTS || slot == k->slot || k->impact)
       return;
+   // A quick scroll changes the incoming weapon without flashing intermediate models.
+   if (!k->draw || tick >= k->draw + 6)
+   {
+      k->stowed = k->slot;
+      k->stowed_reload = k->reload_ticks ? (float)(tick - k->reload) / k->reload_ticks : 0;
+      k->draw = tick + 1;
+   }
    k->slot = slot;
    k->axis = 0;
    k->reload_ticks = 0;
-   k->draw = tick + 1;
    k->ready = tick + 12;
 }
 
@@ -308,17 +319,6 @@ void arsenal_tick(fw_game_t *g)
    uint64_t tick = r->time.game_ticks + 1;
    // Relay still runs movement and objectives. Claim the trigger for this tick.
    r->next_shot = tick + 1;
-   fw_vec3_t velocity = fw_entity_velocity(g->entities, r->player);
-   bool ground = fw_entity_probe_hit(g->entities, r->player, 0).body && velocity.y < .8f;
-   if (ground && !k->grounded)
-      k->land = 1;
-   k->grounded = ground;
-   k->land *= .862f;
-   k->lift += .16f * ((ground ? 0 : fminf(1, fmaxf(-1, velocity.y * .21f))) - k->lift);
-   k->run += .14f * ((ground ? fminf(1, hypotf(velocity.x, velocity.z) / 5.8f) : 0) - k->run);
-   k->stride += k->run * .206f;
-   k->sway = .8f * k->sway + .2f * fmaxf(-1, fminf(1, 8 * remainderf(r->yaw - k->previous_yaw, 6.283185f)));
-   k->previous_yaw = r->yaw;
    if (k->core != r->upgrade)
    {
       k->core = r->upgrade;
@@ -342,12 +342,22 @@ void arsenal_tick(fw_game_t *g)
       fw_view_t view = fw_game_play_view(g, 1);
       if (k->slot == THROWABLE)
       {
+         fw_view_t launch = view;
+         fw_vec3_t origin = release_point(k, &launch, tick);
          k->charge = (Charge){
              .active = true,
              .born = tick,
              .model = w->gun,
-             .position = view.camera.eye,
+             .launch = launch,
+             .position = origin,
              .velocity = fw_add(fw_scale(view.forward, 15), fw_vec3(0, 1.65f, 0))};
+         // Keep release on the near side of walls at point-blank range.
+         fw_vec3_t delta = fw_sub(k->charge.position, view.camera.eye);
+         float dist = sqrtf(fw_dot(delta, delta));
+         fw_vec3_t dir = fw_scale(delta, 1 / fmaxf(dist, .001f));
+         fw_ray_hit_t wall = fw_physics_ray_fixed(relay->encounter->world, view.camera.eye, dir, dist + .08f);
+         if (wall.body)
+            k->charge.position = fw_add(view.camera.eye, fw_scale(dir, fmaxf(0, wall.distance - .08f)));
          k->charge.model.action_ticks = 0;
       }
       else if (discharge(g, view, relay_sample_target(g, 1), &v, tick))
@@ -372,6 +382,7 @@ void arsenal_tick(fw_game_t *g)
    if (r->upgrade == QUICK_CYCLE)
       w->gun.action_ticks = (w->gun.action_ticks + 1) / 2;
    k->ready = tick + w->gun.action_ticks;
+   s->shift.quiet_use = k->slot >= MELEE;
    r->last_shot = tick;
    ++r->shots;
    if (relay->pulse)

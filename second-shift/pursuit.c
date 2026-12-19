@@ -33,6 +33,11 @@ static bool blocked(const RelayEncounter *e, fw_vec3_t p, fw_vec3_t d, float h, 
 
 static void change(Burrling *b, Behavior state, uint64_t tick)
 {
+   if (b->since != tick)
+   {
+      b->from_behavior = b->behavior;
+      b->from_since = b->since;
+   }
    b->behavior = state;
    b->since = tick;
 }
@@ -44,6 +49,9 @@ static void tick_one(Station *s, Burrling *b, fw_vec3_t player, unsigned index)
    uint64_t now = r->time.game_ticks;
    unsigned age = now - b->since;
    b->previous = b->feet;
+   b->previous_yaw = b->yaw;
+   b->previous_stride = b->stride;
+   b->previous_flight = b->flight;
    fw_vec3_t d = fw_sub(player, b->feet);
    float distance = length_xz(d);
    d.y = 0;
@@ -52,7 +60,8 @@ static void tick_one(Station *s, Burrling *b, fw_vec3_t player, unsigned index)
    bool flying = b->behavior == VAULT || b->behavior == LEAP;
    if (!flying)
    {
-      b->yaw = atan2f(d.x, d.z);
+      float turn = remainderf(atan2f(d.x, d.z) - b->yaw, 6.2831853f);
+      b->yaw += fminf(.153f, fmaxf(-.153f, turn * .29f));
       if (b->behavior == WATCHING)
       {
          if (now < b->ready || distance > 10 || !visible)
@@ -192,6 +201,24 @@ void pursuit_step(fw_game_t *game)
       if (b->struck || b->released || b->room != r->room)
          continue;
       tick_one(s, b, player, i);
+      if (b->behavior == CHASING)
+      {
+         // The planted tripod in movement.py travels 292 mm per cycle
+         // before the export scale and the station's 2x model scale.
+         b->stride += length_xz(fw_sub(b->feet, b->previous)) / (.292f * .69f * 2);
+         if (b->stride >= 1)
+         {
+            b->stride -= 1;
+            b->previous_stride -= 1;
+         }
+      }
+      if (b->behavior == VAULT || b->behavior == LEAP)
+      {
+         float speed = b->behavior == VAULT ? 5.4f : 5.05f;
+         if (b->since == r->time.game_ticks)
+            b->previous_flight = 0;
+         b->flight = fminf(1, fmaxf(0, .5f - .5f * b->velocity.y / speed));
+      }
       if (r->phase == DOWN)
       {
          fw_game_set_paused(game, true);

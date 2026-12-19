@@ -613,12 +613,9 @@ static void showcase(fw_game_t *g, fw_frame_info_t info)
    Station *s = &test->station;
    RelayRun *r = &s->shift.relay.encounter->run;
    unsigned frame = test->frame++;
-   if (!(frame % 2))
-   {
-      char path[64];
-      snprintf(path, sizeof path, "show/%04u.png", frame / 2);
-      CHECK(readback(g->renderer, info, test->capture_target, path));
-   }
+   char path[64];
+   snprintf(path, sizeof path, "show/%04u.png", frame);
+   CHECK(readback(g->renderer, info, test->capture_target, path));
    if (frame == 24)
       press(SDL_SCANCODE_2);
    if (frame == 113 || frame == 176 || frame == 335 || frame == 412 || frame == 546 || frame == 666 || frame == 758 ||
@@ -827,13 +824,24 @@ static void configurations(fw_game_t *g)
          wk_result_t result;
          CHECK(wk_begin(w, 195, &result));
          seen |= 1u << result.form;
-         for (unsigned mode = 0; mode < 2; mode++)
+         // Cover firing, contact, follow-through, walking, flight, a
+         // partially open action, magazine removal and seating a round.
+         for (unsigned mode = 0; mode < 8; mode++)
          {
             fw_alloc_tmp_t tmp = fw_alloc_tmp_begin(g->frame);
-            k->reload_ticks = mode && slot != MELEE ? 75 : 0;
-            k->reload = 171;
-            k->run = mode ? 0 : 1;
-            k->lift = mode ? 1 : 0;
+            k->reload_ticks = mode >= 4 && slot != MELEE ? 75 : 0;
+            k->reload = 200 - (unsigned[]){0, 0, 0, 0, 11, 32, 44, 57}[mode];
+            w->action_start = 200 - (unsigned[]){
+                                        1,
+                                        w->action_ticks * 2 / 5,
+                                        w->action_ticks * 3 / 5,
+                                        w->action_ticks * 4 / 5,
+                                        90,
+                                        slot == THROWABLE ? 36 : 90,
+                                        90,
+                                        90}[mode];
+            k->motion.walk.x = k->motion.walk.previous = mode ? 0 : 1;
+            k->motion.air.x = k->motion.air.previous = mode == 1 ? 1 : 0;
             fw_frame_overlay_t out = {0};
             unsigned quads = s->shift.relay.hud.count;
             arsenal_overlay(g, &view, &out);
@@ -846,6 +854,16 @@ static void configurations(fw_game_t *g)
                for (unsigned m = 0; m < batch->count; m++)
                {
                   const fw_part_pose_t *p = batch->poses + m;
+                  float sum = 0;
+                  for (unsigned q = 0; q < FW_PART_WEIGHTS; q++)
+                  {
+                     CHECK(p->weights[q] >= 0 && p->weights[q] <= 1);
+                     sum += p->weights[q];
+                  }
+                  if (batch->part == s->arsenal.hands[GRIP] || batch->part == s->arsenal.hands[CRADLE])
+                     CHECK(sum <= 1.0001f);
+                  if (batch->part == s->arsenal.hands[SLEEVE])
+                     CHECK(fabsf(fw_dot(p->z, p->z) - .81f) < .0001f);
                   CHECK(
                       isfinite(fw_dot(p->origin, p->origin)) && fw_dot(p->x, p->x) > 0 && fw_dot(p->y, p->y) > 0 &&
                       fw_dot(p->z, p->z) > 0);

@@ -21,15 +21,16 @@ typedef enum
 void pursuit_step(fw_game_t *game);
 typedef struct
 {
-   Behavior behavior;
+   Behavior behavior, from_behavior;
    const RelayRoom *room;
    fw_vec3_t previous, velocity;
-   uint64_t since, ready;
+   uint64_t since, ready, from_since;
    bool bit;
    fw_entity_id_t id;
    unsigned breed;
    fw_vec3_t feet, impact;
-   float yaw;
+   float yaw, previous_yaw;
+   float stride, previous_stride, flight, previous_flight;
    uint64_t struck;
    bool released;
 } Burrling;
@@ -47,7 +48,7 @@ typedef struct
 {
    RelayRun run;
    unsigned room, tickets, phone, rooms, wardens;
-   bool paused, menu, colliders;
+   bool paused, menu, colliders, quiet_use;
    fw_vec3_t position, velocity;
    Loadout kit;
    struct

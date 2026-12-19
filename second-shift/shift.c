@@ -327,7 +327,7 @@ static void overlay(fw_game_t *game, const fw_view_t *view, const fw_scene_draw_
       out->box_count = 0;
    }
    float *params = fw_alloc_push_struct_array(game->frame, float, 4);
-   params[0] = age < 3 ? 1.f - age / 3.f : 0;
+   params[0] = !s->quiet_use && age < 3 ? 1.f - age / 3.f : 0;
    fw_post_pass_t *post = fw_alloc_push_struct_array(game->frame, fw_post_pass_t, 2);
    post[0] = (fw_post_pass_t){s->print, params};
    post[1] = (fw_post_pass_t){s->smooth, NULL};

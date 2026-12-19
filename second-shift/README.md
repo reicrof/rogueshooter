@@ -26,7 +26,20 @@ Unpack the Linux x86-64 archive into an empty directory and run `./second-shift`
 
 Every weapon retains its own ammo and upgrades. Hold fire to repeat at the current recipe cadence. Switching cancels a reload. Each Inspector drops one ticket, usable for either upgrades or repairs. Core bonuses apply across the arsenal and also raise the corresponding Forge stat. Melee uses reach and a timed strike in place of gunfire and ammunition. Throwables follow a gravity arc, burst on contact and can repeat their blast with split upgrades.
 
-The right glove stays on the sampled grip. The left follows the fore-end, pump, magazine or reload point. Travel, landing, cycling and recoil are layered in camera space in `hands.c`. Replace the independent `assets/gloves.glb` to reskin them. Preserve the part names, pivots and metre scale from `art/equipment.py`. Grip, Trigger, Cradle and Sleeve are separate nodes. Load and Flash are effects. The authored gun meshes live in `../weapon-kit/assets`, with sockets and motion tracks in the JSON recipes.
+The right glove follows the sampled grip. The support hand follows the moving fore-end, lever action, magazine or cartridge carrier. Break-action weapons tip open and accept shells along the bore. The revolver exchanges its full ring of cartridges. A reload still replenishes the full capacity in one action. Each contact pose uses the weapon’s current shape, including during an upgrade.
+
+`handling.c` advances the walk, aim lag, kick and landing springs on the fixed gameplay clock. `hands.c` samples them between ticks, positions the weapon, poses the fingers and solves each elbow from its wrist and shoulder. The same release pose supplies the grenade’s world position and orientation. First-person movement leaves the camera and crosshair stable.
+
+To change the gloves independently, edit `art/gloves.py` and run `make -C second-shift gloves` from the project root, then rebuild. The generator works in millimetres and exports metres to `assets/gloves.glb`. Preserve the wrist origins and these part names when replacing the meshes.
+
+| Part | Animation contract |
+| --- | --- |
+| Grip | Right hand with Open, Pull and Fist shape keys |
+| Cradle | Left hand with Open and Pinch shape keys |
+| Sleeve, Upper | Rigid forearm and upper arm, anchored at the wrist and elbow |
+| Load, Carrier, Flash | Shell, revolver carrier and muzzle flash |
+
+The weapon meshes live in `../weapon-kit/assets`. Their sockets and upgrade shapes come from the JSON recipes. Run `make -C second-shift showcase` to record the gameplay sequence at 60 fps. It includes the first platform, the F1 range, reloading, a jump, a melee swing and a throw.
 
 ### F1 test shed
 

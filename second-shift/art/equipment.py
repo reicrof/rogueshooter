@@ -1,4 +1,4 @@
-"""Rebuild the four formerly schematic libraries, and the independent hand rig.
+"""Rebuild the four formerly schematic libraries.
 Metres. X right, Y down the barrel, Z up. Each mesh pivots at its own socket.
 """
 from pathlib import Path
@@ -99,71 +99,3 @@ for recipe in ['sidearm','revolver','throwable','melee']:
         if 'size' in node:
             part(name,*node['size'])
     export(kit/'assets'/f'{recipe}.glb')
-
-fresh()
-def pad(m,col,at,size,rot=(0,0,0)):
-    m.solid(col,at,size,.77,.72,rot=rot,n=16)
-def finger(m,points,r):
-    for i,(a,b) in enumerate(zip(points,points[1:])):
-        m.tube('hide',a,b,r,r*.94)
-        pad(m,'inset',a,(r*1.94,)*3)
-        mid=[(x+y)/2 for x,y in zip(a,b)]
-        pad(m,'welt' if i==0 else 'hide',mid,(r*2.09,)*3)
-        r*=.934
-    pad(m,'hide',points[-1],(r*2.2,)*3)
-
-# Grip hand and the independently moving trigger finger.
-m=Mesh('Grip')
-pad(m,'hide',(.046,-.016,-.004),(.055,.112,.118),(-10,0,-8))
-pad(m,'inset',(.023,-.056,-.018),(.092,.067,.1))
-pad(m,'hide',(.031,-.061,.008),(.079,.057,.087))
-pad(m,'welt',(.067,-.018,.006),(.018,.085,.074))
-finger(m,[(.01,-.066,.012),(-.034,-.044,.042),(-.044,-.007,.054),(-.043,.018,.046)],.021)
-for j in range(3):
-    z=.009-j*.029
-    finger(m,[(.051,.017,z),(.032,.046,z),(-.004,.055,z),(-.034,.038,z)],.016-j*.0007)
-m.finish()
-m=Mesh('Trigger')
-finger(m,[(.054,.011,.04),(.048,.059,.043),(.023,.08,.037),(.001,.072,.028)],.015)
-m.finish()
-
-# Palm faces up. The long thumb sits on the visible side of the fore-end.
-m=Mesh('Cradle')
-pad(m,'hide',(-.01,-.012,-.049),(.114,.147,.059),(6,12,0))
-pad(m,'inset',(-.038,-.045,-.052),(.091,.098,.061))
-pad(m,'hide',(-.052,-.021,-.03),(.059,.111,.08),(22,3,9))
-finger(m,[(-.057,-.033,-.032),(-.066,-.004,.001),(-.061,.029,.021),(-.056,.059,.024)],.019)
-for i in range(4):
-    y=.053-i*.029
-    finger(m,[(.015,y,-.047),(.047,y,-.028),(.058,y,.004),(.05,y,.026-i*.004)],.015-i*.00055)
-pad(m,'welt',(-.079,-.018,-.019),(.013,.062,.038),(22,0,0))
-m.finish()
-# Sleeve extends along local +Y. The transformer pins the cuff to the wrist.
-m=Mesh('Sleeve')
-def cuff(y,a,b,col):
-    m.tube(col,(0,y,0),(0,a,0),b,n=22)
-m.tube('cloth',(0,0,0),(0,.45,0),.058,.106,n=20)
-for y,r in [(.013,.06),(.093,.073),(.127,.076),(.177,.081),(.28,.092)]:
-    m.tube('cloth',(0,y-.024,0),(0,y,0),r*.86,r,n=18)
-    m.tube('cloth',(0,y,0),(0,y+.019,0),r,r*.88,n=18)
-cuff(-.016,.055,.062,'seal')
-cuff(-.013,.002,.063,'hide')
-cuff(.012,.041,.064,'grain')
-cuff(.018,.025,.0646,'ochre')
-cuff(.053,.064,.066,'bone')
-for i in range(10):
-    a=i*tau/10
-    m.tube('iron',(.056*cos(a),.048,.056*sin(a)),(.069*cos(a),.161,.069*sin(a)),.002)
-m.finish()
-m=Mesh('Load')
-m.tube('grain',(0,0,0),(0,.084,0),.015)
-m.tube('ochre',(0,-.005,0),(0,.018,0),.016)
-m.tube('steel',(0,-.006,0),(0,-.005,0),.006)
-m.finish()
-m=Mesh('Flash')
-m.tube('signal',(0,0,0),(0,.135,0),.026,.002,n=7)
-for i in range(6):
-    a=i*tau/6
-    m.tube('signal',(0,.017,0),(.053*cos(a),.04+.024*(i%2),.053*sin(a)),.012,.0004,n=4)
-m.finish()
-export(game/'assets/gloves.glb')

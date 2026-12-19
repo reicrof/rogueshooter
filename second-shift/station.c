@@ -42,6 +42,7 @@ static bool populate(Habitat *h, RelayEncounter *e)
       Burrling *b = &h->animals[i];
       *b = (Burrling){.breed = roosts[i].breed, .feet = roosts[i].feet, .yaw = roosts[i].yaw};
       b->previous = b->feet;
+      b->previous_yaw = b->yaw;
       b->ready = 72 + i * 5;
       b->room = e->level.start;
       if (i == 3)
@@ -112,7 +113,7 @@ static bool start(fw_game_t *g)
       s->model[i] = fw_renderer_load_model(g->renderer, path);
       if (!s->model[i])
          return false;
-      static const char *const clips[BEHAVIORS] = {"Watch", "Sprint", "Glare", "Pounce", "Pounce", "Snap"};
+      static const char *const clips[BEHAVIORS] = {"Watch", "Sprint", "Pounce", "Pounce", "Pounce", "Pounce"};
       for (unsigned j = 0; j < BEHAVIORS; j++)
          if (!(s->motion[i][j] = fw_model_clip(s->model[i], clips[j])))
             return false;
@@ -164,7 +165,13 @@ static void update(fw_game_t *g, bool paused)
    Relay *relay = &s->shift.relay;
    RelayRun *r = &relay->encounter->run;
    if (!paused)
+   {
+      unsigned shots = r->shots;
       arsenal_tick(g);
+      fw_vec3_t velocity = fw_entity_velocity(g->entities, r->player);
+      bool grounded = fw_entity_probe_hit(g->entities, r->player, 0).body && velocity.y < .8f;
+      handling_tick(&s->arsenal.kit, r, velocity, grounded, r->shots != shots);
+   }
    shift_module().fixed_update(g, paused);
    if (paused)
       return;
@@ -184,14 +191,98 @@ static void update(fw_game_t *g, bool paused)
          b->released = true;
          FragmentBurst *effect = &h->effects[i];
          const GibRig *rig = &s->rigs[b->breed];
-         gibs_spawn_at(&effect->visual, b->breed, b->feet, b->yaw, b->feet.y, b->impact,
-                       (uint32_t)(relay->seed + b->struck * 7919 + i), rig->pivot);
+         gibs_spawn_at(
+             &effect->visual,
+             b->breed,
+             b->feet,
+             b->yaw,
+             b->feet.y,
+             b->impact,
+             (uint32_t)(relay->seed + b->struck * 7919 + i),
+             rig->pivot);
          gibs_scale(&effect->visual, b->feet, scale);
          if (!fragments_release(h->physics, effect, rig, b->yaw))
             fw_log(FW_LOG_WARNING, "station", "Debris unavailable, continuing with spray only");
       }
    }
    pursuit_step(g);
+}
+
+// The pounce clip includes its own vertical arc. Remove that displacement
+// while airborne, since the controller has already advanced the feet.
+static fw_model_instance_t stance(
+    const Station *s,
+    const Burrling *b,
+    unsigned index,
+    Behavior state,
+    float age,
+    float alpha,
+    fw_vec3_t feet,
+    float yaw)
+{
+   const fw_animation_clip_t *clip = s->motion[b->breed][state];
+   float seconds = age * FW_TICK_DT;
+   switch (state)
+   {
+      case WATCHING:
+         seconds += index * .37f;
+         break;
+      case CHASING:
+         seconds = clip->duration * (b->previous_stride + (b->stride - b->previous_stride) * alpha);
+         break;
+      case WINDUP:
+         seconds = .35f * clip->duration * fminf(1, age / 21);
+         break;
+      case LEAP:
+      case VAULT:
+      {
+         float air = b->previous_flight + (b->flight - b->previous_flight) * alpha;
+         seconds = clip->duration * (.35f + .42f * air);
+         feet.y -= scale * .69f * .195f * 4 * air * (1 - air);
+         break;
+      }
+      case RECOVER:
+         seconds = clip->duration * .77f + seconds;
+         break;
+      case BEHAVIORS:
+         break;
+   }
+   fw_animation_player_t player;
+   fw_animation_play(&player, clip, 1, state <= CHASING);
+   return fw_animation_pose(&player, seconds, feet, yaw, scale);
+}
+
+static fw_model_instance_t
+animal_pose(const Station *s, const Burrling *b, unsigned index, uint64_t tick, float alpha, fw_vec3_t feet, float yaw)
+{
+   float age = tick - b->since + alpha;
+   fw_model_instance_t pose = stance(s, b, index, b->behavior, age, alpha, feet, yaw);
+   if (b->struck)
+   {
+      fw_animation_player_t player;
+      const fw_animation_clip_t *clip = s->burst[b->breed];
+      fw_animation_play(&player, clip, 1, false);
+      float t = (tick - b->struck + alpha) * FW_TICK_DT;
+      pose = fw_animation_pose(&player, t, feet, yaw, scale);
+      pose.highlight = .81f * fminf(1, t / clip->duration);
+      return pose;
+   }
+   if (b->behavior == WINDUP)
+      pose.highlight = -fminf(1, age / 13);
+   if (b->behavior == LEAP)
+      pose.highlight = -fmaxf(0, 1 - age / 5);
+   // Fieldwork blends two sampled joint frames. Bridge unrelated clips for
+   // three ticks. Windup, flight and landing already share one timeline.
+   if (b->since && age < 3 && s->motion[b->breed][b->from_behavior] != s->motion[b->breed][b->behavior])
+   {
+      fw_model_instance_t old = stance(s, b, index, b->from_behavior, b->since - b->from_since, 1, feet, yaw);
+      float f = age / 3;
+      pose.second = pose.blend < .5f ? pose.first : pose.second;
+      pose.first = old.blend < .5f ? old.first : old.second;
+      pose.blend = f * f * (3 - 2 * f);
+      pose.position = fw_lerp(old.position, pose.position, pose.blend);
+   }
+   return pose;
 }
 
 static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
@@ -256,39 +347,20 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
              .color = {.001f, .001f, .001f},
              .intensity = 1,
              .radius = .32f * scale};
-      fw_animation_player_t player;
-      const fw_animation_clip_t *clip = b->struck ? s->burst[b->breed] : s->motion[b->breed][b->behavior];
-      fw_animation_play(&player, clip, 1, !b->struck && b->behavior <= CHASING);
-      float t = (tick - (b->struck ? b->struck : b->since) + ctx->alpha) * FW_TICK_DT;
-      if (!b->struck)
-      {
-         if (b->behavior == WATCHING)
-            t += i * .37f;
-         if (b->behavior == CHASING)
-            t *= 1.75f;
-         if (b->behavior == WINDUP)
-            t *= 2.8f;
-         if (b->behavior == LEAP || b->behavior == VAULT)
-            t += .36f;
-         if (b->behavior == RECOVER)
-            t *= .88f;
-      }
+      float yaw = b->struck ? b->yaw : b->previous_yaw + (b->yaw - b->previous_yaw) * ctx->alpha;
       fw_model_instance_t *pose = fw_alloc_push_struct(ctx->frame, fw_model_instance_t);
-      *pose = fw_animation_pose(&player, t, feet, b->yaw, scale);
-      if (b->behavior == WINDUP)
-         pose->highlight = -fminf(1, t * 2.5f);
+      *pose = animal_pose(s, b, i, tick, ctx->alpha, feet, yaw);
       models[scene->model_batch_count++] =
           (fw_model_batch_t){.model = s->model[b->breed], .instances = pose, .count = 1};
       if (b->struck)
       {
-         pose->highlight = .81f * fminf(1, t / s->burst[b->breed]->duration);
          continue;
       }
       fw_instance_t *box = fw_alloc_push_struct(ctx->frame, fw_instance_t);
       *box = (fw_instance_t){
           .center = fw_add(feet, fw_vec3(0, .115f * scale, 0)),
           .size = fw_scale(fw_vec3(.32f, .23f, .29f), scale),
-          .yaw = b->yaw};
+          .yaw = yaw};
       fw_rigid_batch_t *pick = &rigid[scene->rigid_count++];
       *pick = fw_rigid_boxes(box, 1);
       pick->flags = FW_RIGID_PICK;

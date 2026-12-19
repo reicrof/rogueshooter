@@ -9,6 +9,7 @@ typedef struct
    fw_post_shader_t print, smooth;
    const fw_part_t *electric, *coat, *boot;
    bool custom; // The playable station supplies its own arsenal.
+   bool quiet_use;
    wk_art_t carbine;
    wk_state_t gun;
    unsigned shots;
