@@ -15,6 +15,7 @@ enum
    GIB_RAYS = 16,
    GIB_JETS = 22,
    GIB_PIECES = GIB_COUNT + GIB_DROPS + GIB_RAYS + GIB_JETS,
+   GIB_CAPACITY = GIB_PIECES + GIB_DROPS + GIB_JETS,
    GIB_HZ = 120
 };
 typedef struct
@@ -26,8 +27,8 @@ typedef struct
 } Gib;
 typedef struct
 {
-   Gib pieces[GIB_PIECES];
-   unsigned variant, tick;
+   Gib pieces[GIB_CAPACITY];
+   unsigned variant, tick, count;
    float ground;
 } GibBurst;
 #ifdef __cplusplus
@@ -48,6 +49,8 @@ extern "C"
        uint32_t seed);
    // Apply once, immediately after spawning and before physics registration.
    void gibs_scale(GibBurst *burst, fw_vec3_t feet, float scale);
+   // Optional second fan of blood, added after scaling the primary pieces.
+   void gibs_splash(GibBurst *burst, fw_vec3_t impulse, uint32_t seed);
    void gibs_step(GibBurst *burst);
    bool gibs_pose(const GibBurst *burst, unsigned piece, fw_part_pose_t *out);
 

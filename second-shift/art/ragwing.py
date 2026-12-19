@@ -19,7 +19,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 paint = palette('Ragwing', (
     '160d20 2d172b 502138 841c32 b62a39 e25339 352439 725160 '
     'c48874 e9c696 090712 623049 f33510 ff8523 ffe19c fffdf4').split(), .713)
-blood = palette('Ragwing sap', '691025 961322 c6221b fc4616 ffa536'.split(), .714)
+blood = palette('Ragwing sap', '5b0d27 8e1023 ad0d21 f62517 ff993b'.split(), .714)
 
 
 def part(m, colliders=(), flex=None, material=paint):
@@ -305,6 +305,26 @@ def sail(s,side):
              (point(.118,.117),point(.181,-.012),.012)], flex)
 
 
+def spray(m):
+    # Pinch a curved stream into a string of beads. Keep the bright glint
+    # on one shoulder of the leading drop, even at full stretch.
+    jet = m.name == 'Spurt'
+    profile = ([(-1,.02),(-.84,.22),(-.69,.12),(-.44,.32),(-.27,.13),
+                (.23,.45),(.54,.81),(.72,.92),(.87,.76),(.97,.41),(1,.03)]
+               if jet else [(-1,.02),(-.28,.41),(.23,.87),(.56,1),(.84,.78),(.97,.39),(1,.03)])
+    rings = []
+    for z,r in profile:
+        bend = .58*sin(4.8*z)+.28*z if jet else .12*sin(3*z)
+        rings.append([(bend+r*cos(tau*j/8),r*sin(tau*j/8),z) for j in range(8)])
+    m.loft(2, rings)
+    for i in range(1,len(m.faces)-1):
+        ring, j = divmod(i-1, 8)
+        slot = 3 if j in (0,1,4,5,6) else 2
+        if ring == len(profile)-3 and j in (1,5):
+            slot = 4
+        m.faces[i] = (slot, True)
+
+
 face()
 thorax()
 sail(-1,'L')
@@ -313,10 +333,13 @@ pieces = defaultdict(list)
 liquid(pieces)
 for name,polys in pieces.items():
     m = Mesh(name)
-    for points,slot,smooth in polys:
-        i = len(m.v)
-        m.v.extend(points)
-        m.face(list(range(i,len(m.v))),slot,smooth)
+    if name in ('Blood','Spurt'):
+        spray(m)
+    else:
+        for points,slot,smooth in polys:
+            i = len(m.v)
+            m.v.extend(points)
+            m.face(list(range(i,len(m.v))),slot,smooth)
     obj = part(m, material=blood)
     obj.scale = (.000001,)*3
 

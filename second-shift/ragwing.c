@@ -205,16 +205,13 @@ void ragwing_pose(
    float lock = b->previous_wing.lock + (b->wing.lock - b->previous_wing.lock) * alpha;
    float bank = b->previous_wing.bank + (b->wing.bank - b->previous_wing.bank) * alpha;
    float dive = b->previous_wing.dive + (b->wing.dive - b->previous_wing.dive) * alpha;
-   float death = b->struck ? fminf(1, (tick - b->struck + alpha) / WING_BURST_TICKS) : 0;
-   // Flinch, then flare to the exact authored frame from which physics starts.
-   float live = 1 - ease(death), snap = fmaxf(0, sinf(death * 3.14159265f));
    float flap = (1 - lock) * (.71f * sinf(phase) - .09f * cosf(2 * phase));
-   float gape = fminf(1, live * (.09f + .078f * sinf(9 * t) + .83f * lock) + snap * .78f);
+   float gape = fminf(1, .09f + .078f * sinf(9 * t) + .83f * lock);
    fw_part_pose_t body = fw_part_identity();
-   body.origin = fw_add(feet, fw_vec3(0, scale * (.095f + live * (.009f * sinf(4.1f * t + index) - .005f * flap)), 0));
+   body.origin = fw_add(feet, fw_vec3(0, scale * (.095f + .009f * sinf(4.1f * t + index) - .005f * flap), 0));
    rotate(&body.z, &body.x, yaw);
-   rotate(&body.x, &body.y, -bank * live);
-   rotate(&body.z, &body.y, live * (-.053f - .19f * lock + .32f * dive) + snap * .29f);
+   rotate(&body.x, &body.y, -bank);
+   rotate(&body.z, &body.y, -.053f - .19f * lock + .32f * dive);
    body.x = fw_scale(body.x, scale);
    body.y = fw_scale(body.y, scale);
    body.z = fw_scale(body.z, scale);
@@ -226,15 +223,15 @@ void ragwing_pose(
       float side = (j == SAIL_L || j == MAW_L || j == SICKLE_L) ? -1 : 1;
       if (j == SAIL_L || j == SAIL_R)
       {
-         float stroke = live * (flap - .26f + .56f * lock - .51f * dive) - snap * .77f;
+         float stroke = flap - .26f + .56f * lock - .51f * dive;
          joint(
              &p,
              pivot,
              fw_vec3(side * .042f, .113f, .025f),
              side * stroke,
-             .08f * live * flap,
-             -side * live * (.10f + .29f * dive + .065f * cosf(phase)));
-         p.weights[0] = live * ((1 - lock) * (.5f + .48f * cosf(phase - .47f)) + .84f * dive * lock);
+             .08f * flap,
+             -side * (.10f + .29f * dive + .065f * cosf(phase)));
+         p.weights[0] = (1 - lock) * (.5f + .48f * cosf(phase - .47f)) + .84f * dive * lock;
       }
       else if (j == MAW_L || j == MAW_R)
       {
@@ -246,31 +243,59 @@ void ragwing_pose(
              &p,
              pivot,
              fw_vec3(side * .032f, .112f, .025f),
-             side * (.39f * gape + .058f * live * sinf(phase - .97f)),
-             live * (.14f + .7f * dive),
+             side * (.39f * gape + .058f * sinf(phase - .97f)),
+             .14f + .7f * dive,
              -side * .34f * gape);
       else if (j == ABDOMEN)
       {
-         joint(
-             &p,
-             pivot,
-             fw_vec3(0, .11f, 0),
-             0,
-             live * .18f * sinf(6 * t) - snap * .6f,
-             live * .15f * cosf(4 * t + index));
-         p.weights[0] = live * (.45f + .4f * sinf(7 * t - 1.2f));
+         joint(&p, pivot, fw_vec3(0, .11f, 0), 0, .18f * sinf(6 * t), .15f * cosf(4 * t + index));
+         p.weights[0] = .45f + .4f * sinf(7 * t - 1.2f);
       }
       else
       {
          p.origin = fw_part_point(body, pivot);
          if (j == WING_HEART)
          {
-            float pulse = 1 + .15f * lock * live + .18f * snap;
+            float pulse = 1 + .15f * lock;
             p.x = fw_scale(p.x, pulse);
             p.y = fw_scale(p.y, pulse);
             p.z = fw_scale(p.z, pulse);
          }
       }
       out[j] = p;
+   }
+}
+
+// The live mesh and debris use the same local pivots. Carry the pose at the
+// end of the last flight tick directly into the nine independent bodies.
+void ragwing_burst(const Station *s, const Minion *b, unsigned index, float scale, GibBurst *burst)
+{
+   fw_part_pose_t pose[GIB_COUNT];
+   ragwing_pose(s, b, index, b->struck - 1, 1, b->feet, b->yaw, scale, pose);
+   fw_vec3_t carry = fw_scale(b->velocity, .32f);
+   fw_vec3_t center = pose[WING_HEART].origin;
+   for (unsigned j = 0; j < burst->count; j++)
+   {
+      Gib *g = &burst->pieces[j];
+      g->velocity = fw_add(g->velocity, carry);
+      if (j >= GIB_COUNT)
+      {
+         // Heavy drops follow the shot, with a faster sheet breaking off across it.
+         g->velocity = fw_add(g->velocity, fw_scale(g->axis, 1.85f));
+         g->size *= 1.34f;
+         continue;
+      }
+      g->pose = pose[j];
+      g->size = length(g->pose.x);
+      g->pose.x = fw_scale(g->pose.x, 1 / g->size);
+      g->pose.y = fw_scale(g->pose.y, 1 / g->size);
+      g->pose.z = fw_scale(g->pose.z, 1 / g->size);
+      if (j == WING_HEART)
+         continue;
+      bool sail = j == SAIL_L || j == SAIL_R;
+      fw_vec3_t outward = unit(fw_sub(g->pose.origin, center));
+      g->velocity = fw_add(g->velocity, fw_scale(outward, sail ? 3.5f : 2.15f));
+      if (sail)
+         g->spin *= .58f;
    }
 }

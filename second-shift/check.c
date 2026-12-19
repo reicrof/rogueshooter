@@ -519,7 +519,7 @@ static void arrange(fw_game_t *g)
       float y = (1 - k / 3 + .108f) * view.half_height * (2.f / 3);
       b->pieces[sheet_order[k]].pose.origin = fw_add(center, fw_add(fw_scale(view.right, x), fw_scale(view.up, y)));
    }
-   CHECK(fragments_release(h->physics, effect, rig, yaw));
+   CHECK(fragments_release(h->physics, effect, rig));
    // Crossing a uniform-block boundary must append a second pass, and a
    // rejected request must preserve the previously assembled chain.
    fw_debris_shape_t repeated[65];
@@ -719,7 +719,7 @@ static fw_camera_t flight_camera(const fw_game_t *g, float alpha)
       return relay_camera(g, alpha);
    const Minion *m = test->station.habitat->animals + 6;
    float u = fminf(1, test->frame / 100.f);
-   float back = fminf(1, fmaxf(0, ((float)test->frame - 96) / 44));
+   float back = fminf(1, fmaxf(0, ((float)test->frame - 93) / 37));
    back *= back * (3 - 2 * back);
    float angle = -.75f + .83f * u * (2 - u);
    float radius = 1.67f - .43f * u + back * 2.72f;
@@ -761,8 +761,21 @@ static void flight_check(fw_game_t *g, fw_frame_info_t info)
       CHECK(b->breed == RAGWING && relay_sample_target(g, 1).value == b->id.value);
       shoot_once();
    }
-   if (frame == 101)
-      CHECK(b->struck && !b->released);
+   if (frame == 95 || frame == 351)
+   {
+      const FragmentBurst *burst = &s->habitat->effects[b - pack];
+      CHECK(b->struck == r->time.game_ticks && b->released && burst->active && burst->id.value);
+      CHECK(burst->visual.tick == GIB_HZ / FW_TICK_RATE);
+      CHECK(!s->shift.relay.audio || s->wing_burst);
+      unsigned blood = 0;
+      for (unsigned j = GIB_COUNT; j < burst->visual.count; j++)
+      {
+         const Gib *gib = &burst->visual.pieces[j];
+         blood += gib->mesh == GIB_BLOOD || gib->mesh == GIB_SPURT;
+      }
+      CHECK(blood == 2 * (GIB_DROPS + GIB_JETS));
+      CHECK(burst->visual.pieces[SAIL_L].pose.weights[0] > 0);
+   }
    if (frame == 110)
    {
       const FragmentBurst *burst = s->habitat->effects + 6;
@@ -788,7 +801,7 @@ static void flight_check(fw_game_t *g, fw_frame_info_t info)
    {
       const GibBurst *burst = &s->habitat->effects[6].visual;
       unsigned stains = 0;
-      for (unsigned j = GIB_COUNT; j < GIB_PIECES; j++)
+      for (unsigned j = GIB_COUNT; j < burst->count; j++)
          stains += burst->pieces[j].mesh == GIB_STAIN;
       CHECK(stains && burst->pieces[GIB_EYE].pose.origin.y < .6f);
    }
@@ -853,7 +866,7 @@ static void flight_check(fw_game_t *g, fw_frame_info_t info)
    if (frame == 638)
    {
       CHECK(test->step == 15 && !s->lab.active && pack[6].released && r->health == 100 && r->hits == 1);
-      puts("PASS  Ragwing targeting, articulated burst, colliders, spray, dive, staggered flight and F1 return");
+      puts("PASS  Ragwing targeting, same-tick breakup, colliders, double spray, dive, staggered flight and F1 return");
       fw_game_exit(g, 0);
    }
 }

@@ -358,7 +358,8 @@ fw_game_config_t shift_config(void)
    cfg.title = "RogueShooter   /   Second Shift";
    cfg.hdr = &hdr;
    cfg.level_bytes = 96u << 20;
-   cfg.instance_capacity = 2048;
+   // Allow simultaneous bursts from all nine roosts plus scenery and overlays.
+   cfg.instance_capacity = 4096;
    cfg.input.preferences_app = "Second Shift";
    return cfg;
 }

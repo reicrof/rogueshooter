@@ -108,6 +108,12 @@ static bool start(fw_game_t *g)
    s->shift.custom = true;
    if (!shift_module().init(g) || !arsenal_init(g))
       return false;
+   if (s->shift.relay.audio)
+   {
+      s->wing_burst = fw_audio_load_wav(s->shift.relay.audio, "assets/audio/ragwing-burst.wav");
+      if (!s->wing_burst)
+         fw_log(FW_LOG_WARNING, "station", "Ragwing audio unavailable: %s", fw_audio_error());
+   }
    for (unsigned i = 0; i < MINION_TYPES; i++)
    {
       char path[96];
@@ -174,6 +180,25 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
       s->arsenal.tap = fw_game_play_view(g, fw_game_alpha(g));
 }
 
+static void burst(Station *s, unsigned i)
+{
+   Habitat *h = s->habitat;
+   Minion *b = &h->animals[i];
+   FragmentBurst *effect = &h->effects[i];
+   const GibRig *rig = &s->rigs[b->breed];
+   uint32_t seed = (uint32_t)(s->shift.relay.seed + b->struck * 7919 + i);
+   b->released = true;
+   gibs_spawn_at(&effect->visual, b->breed, b->feet, b->yaw, b->feet.y, b->impact, seed, rig->pivot);
+   gibs_scale(&effect->visual, b->feet, scale);
+   if (b->breed == RAGWING)
+   {
+      ragwing_burst(s, b, i, scale, &effect->visual);
+      gibs_splash(&effect->visual, b->impact, seed);
+   }
+   if (!fragments_release(h->physics, effect, rig))
+      fw_log(FW_LOG_WARNING, "station", "Debris unavailable, continuing with spray only");
+}
+
 static void update(fw_game_t *g, bool paused)
 {
    Station *s = g->state;
@@ -192,49 +217,32 @@ static void update(fw_game_t *g, bool paused)
       return;
 
    Habitat *h = s->habitat;
+   // Release flyers before this tick's physics so even the first hit frame shows separation.
+   float gain = 0;
+   for (unsigned i = 0; i < ROOSTS; i++)
+   {
+      const Minion *b = &h->animals[i];
+      if (b->breed != RAGWING || !b->struck || b->released)
+         continue;
+      burst(s, i);
+      // One voice for simultaneous kills. Fade beyond eight metres.
+      fw_vec3_t offset = fw_sub(b->feet, fw_game_play_view(g, 1).camera.eye);
+      gain = fmaxf(gain, .72f * 8 / fmaxf(8, sqrtf(fw_dot(offset, offset))));
+   }
+   if (gain > 0 && s->wing_burst)
+      fw_audio_play(relay->audio, 0, s->wing_burst, gain, false);
+
    _Static_assert(GIB_HZ % FW_TICK_RATE == 0, "whole physics substeps required");
    for (unsigned i = 0; i < GIB_HZ / FW_TICK_RATE; i++)
       fragments_step(h->physics, fw_physics_gravity(relay->encounter->world), h->effects, ROOSTS);
 
+   // Ground creatures still hand off at the end of their authored Burst clip.
    for (unsigned i = 0; i < ROOSTS; i++)
    {
-      Minion *b = &h->animals[i];
-      if (b->released)
-         continue;
-      uint64_t age = r->time.game_ticks - b->struck;
-      if (b->struck &&
-          (b->breed == RAGWING ? age >= WING_BURST_TICKS : age * FW_TICK_DT >= s->burst[b->breed]->duration))
-      {
-         b->released = true;
-         FragmentBurst *effect = &h->effects[i];
-         const GibRig *rig = &s->rigs[b->breed];
-         gibs_spawn_at(
-             &effect->visual,
-             b->breed,
-             b->feet,
-             b->yaw,
-             b->feet.y,
-             b->impact,
-             (uint32_t)(relay->seed + b->struck * 7919 + i),
-             rig->pivot);
-         gibs_scale(&effect->visual, b->feet, scale);
-         if (b->breed == RAGWING)
-         {
-            // Tear the sails away from the body and carry the flight momentum through impact.
-            for (unsigned j = 0; j < GIB_PIECES; j++)
-            {
-               Gib *piece = effect->visual.pieces + j;
-               piece->velocity = fw_add(piece->velocity, fw_scale(b->velocity, .23f));
-               if (j == SAIL_L || j == SAIL_R)
-               {
-                  piece->velocity = fw_add(piece->velocity, fw_scale(piece->pose.x, j == SAIL_R ? 1.25f : -1.25f));
-                  piece->spin *= .58f;
-               }
-            }
-         }
-         if (!fragments_release(h->physics, effect, rig, b->yaw))
-            fw_log(FW_LOG_WARNING, "station", "Debris unavailable, continuing with spray only");
-      }
+      const Minion *b = &h->animals[i];
+      if (b->breed < BURRLINGS && b->struck && !b->released &&
+          (r->time.game_ticks - b->struck) * FW_TICK_DT >= s->burst[b->breed]->duration)
+         burst(s, i);
    }
    pursuit_step(g);
 }
@@ -346,12 +354,12 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
          const FragmentBurst *effect = &s->habitat->effects[i];
          if (!effect->active)
             continue;
-         fw_part_pose_t *poses = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, GIB_PIECES);
+         fw_part_pose_t *poses = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, effect->visual.count);
          unsigned n = 0;
          for (unsigned mesh = 0; mesh < GIB_MESHES; mesh++)
          {
             unsigned first = n;
-            for (unsigned j = 0; j < GIB_PIECES; j++)
+            for (unsigned j = 0; j < effect->visual.count; j++)
                if (effect->visual.pieces[j].mesh == mesh && gibs_pose(&effect->visual, j, &poses[n]))
                   ++n;
             if (n > first && nearby && mesh < GIB_COUNT && scene->light_count < FW_MAX_VISIBLE_LIGHTS)

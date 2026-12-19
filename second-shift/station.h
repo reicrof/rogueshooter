@@ -8,8 +8,7 @@ enum
    BURRLINGS = 4,
    RAGWING = BURRLINGS,
    MINION_TYPES,
-   ROOSTS = 9,
-   WING_BURST_TICKS = 10
+   ROOSTS = 9
 };
 typedef enum
 {
@@ -96,6 +95,7 @@ typedef struct
    Habitat *habitat;
    Arsenal arsenal;
    bool show_colliders, pacified;
+   const fw_audio_clip_t *wing_burst;
    GibRig rigs[MINION_TYPES];
    const fw_animated_model_t *model[BURRLINGS];
    const fw_animation_clip_t *motion[BURRLINGS][BEHAVIORS], *burst[BURRLINGS];
@@ -105,6 +105,7 @@ typedef struct
 fw_game_module_t station_module(void);
 
 void ragwing_step(Station *s, Minion *b, fw_vec3_t player, unsigned index);
+void ragwing_burst(const Station *s, const Minion *b, unsigned index, float scale, GibBurst *burst);
 void ragwing_pose(
     const Station *s,
     const Minion *b,

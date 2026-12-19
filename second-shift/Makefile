@@ -20,7 +20,7 @@ SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
 GUNS := $(addprefix $(OUT)/assets/,forge.glb lever.glb shotgun.glb sidearm.glb revolver.glb melee.glb throwable.glb)
-DATA := $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/ragwing.glb $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/maps/test-shed.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav
+DATA := $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/ragwing.glb $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/maps/test-shed.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav $(OUT)/assets/audio/ragwing-burst.wav
 
 .PHONY: all run art check capture
 all: $(OUT)/second-shift
@@ -35,6 +35,7 @@ gloves:
 .PHONY: ragwing
 ragwing:
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/ragwing.py
+	python3 art/ragwing_sound.py
 art: shed gloves ragwing
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/equipment.py
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)"
@@ -85,6 +86,9 @@ $(OUT)/assets/%.glb: assets/%.glb
 	@mkdir -p $(@D)
 	cp $< $@
 $(GUNS): $(OUT)/assets/%.glb: $(KIT)/assets/%.glb
+	@mkdir -p $(@D)
+	cp $< $@
+$(OUT)/assets/audio/ragwing-burst.wav: assets/audio/ragwing-burst.wav
 	@mkdir -p $(@D)
 	cp $< $@
 $(OUT)/assets/%: $(ENGINE_DIR)/assets/%
@@ -168,8 +172,20 @@ showcase: $(OUT)/check
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --showcase
 	ffmpeg -loglevel error -y -framerate 60 -i $(OUT)/show/%04d.png -frames:v 941 -an -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart examples/second-shift-gameplay.mp4
 
-.PHONY: flight
+.PHONY: flight flight-video
 flight: $(OUT)/check
 	mkdir -p $(OUT)/flight examples
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --flight
-	ffmpeg -loglevel error -y -framerate 60 -i $(OUT)/flight/%04d.png -frames:v 618 -an -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart examples/ragwing.mp4
+	$(MAKE) flight-video OUT="$(OUT)"
+
+# GPU readback runs off the audio clock. Mix the game cues at the two hit
+# frames verified in flight_check, 95 and 351 (339 after the shed edit).
+flight-video:
+	@test -f $(OUT)/flight/0617.png || { echo "Incomplete flight capture"; exit 1; }
+	mkdir -p examples
+	ffmpeg -loglevel error -y -framerate 60 -i $(OUT)/flight/%04d.png \
+	  -i $(OUT)/assets/audio/ragwing-burst.wav -i $(OUT)/assets/audio/tagger.wav -i $(OUT)/assets/audio/confirm.wav \
+	  -filter_complex "[1:a][2:a][3:a]amix=inputs=3:weights='0.72 0.48 0.35':normalize=0,asplit[a][b]; \
+	    [a]adelay=76000S[first];[b]adelay=271200S[second];[first][second]amix=inputs=2:normalize=0,apad=whole_len=494400,asetpts=N/SR/TB[mix]" \
+	  -map 0:v -map "[mix]" -t 10.3 -c:a aac -b:a 160k \
+	  -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart examples/ragwing.mp4

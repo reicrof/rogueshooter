@@ -39,5 +39,5 @@ enum
 extern const char *const ragwing_names[GIB_COUNT];
 bool fragments_rig(GibRig *rig, const fw_part_colliders_t *parts[GIB_COUNT], const char *const names[GIB_COUNT]);
 fw_debris_t *fragments_create(const struct fw_map_collider_t *map, fw_vec3_t gravity, unsigned slots);
-bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *rig, float yaw);
+bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *rig);
 void fragments_step(fw_debris_t *scene, fw_vec3_t gravity, FragmentBurst *effects, unsigned count);

@@ -88,7 +88,7 @@ int main(int argc, char **argv)
    {
       GibBurst *burst = &effects[i].visual;
       gibs_spawn_at(burst, i, fw_vec3(-.14f, 1, 0), 0, 1, fw_vec3(1.71f, .35f, 1.2f), 91 + i, rigs[i].pivot);
-      REQUIRE(fragments_release(world, &effects[i], &rigs[i], 0));
+      REQUIRE(fragments_release(world, &effects[i], &rigs[i]));
       fw_debris_shape_t shapes[GIB_COUNT * FW_SHAPES_PER_BODY];
       unsigned expected = 0;
       for (unsigned j = 0; j < GIB_COUNT; ++j)
@@ -198,16 +198,32 @@ int main(int argc, char **argv)
       printf("Variant %u: %u pieces off ledge, %u wall and %u floor splashes\n", i, fell, wall_marks, floor_marks);
       REQUIRE(fell && wall_marks && floor_marks);
    }
+   // The initial rotations of articulated pieces must survive the physics
+   // handoff, including a half turn and rotations out of the yaw plane.
+   GibBurst *b = &effects[0].visual;
+   gibs_spawn_at(b, 0, fw_vec3(0, 2, 0), .66f, 0, (fw_vec3_t){0}, 42, rigs[0].pivot);
+   b->pieces[0].pose = (fw_part_pose_t){.x = {0, 1, 0}, .y = {1, 0, 0}, .z = {0, 0, -1}};
+   b->pieces[1].pose = (fw_part_pose_t){.x = {0, 0, 1}, .y = {1, 0, 0}, .z = {0, 1, 0}};
+   REQUIRE(fragments_release(world, &effects[0], &rigs[0]));
+   for (unsigned j = 0; j < GIB_COUNT; ++j)
+   {
+      fw_debris_sample_t sample;
+      REQUIRE(fw_debris_sample(world, effects[0].id, j, &sample));
+      fw_part_pose_t p = b->pieces[j].pose;
+      REQUIRE(fw_dot(sample.current.x, p.x) > .99999f);
+      REQUIRE(fw_dot(sample.current.y, p.y) > .99999f);
+      REQUIRE(fw_dot(sample.current.z, p.z) > .99999f);
+   }
+   fw_debris_clear(world);
    // Isolate the eye to verify that it rebounds from a wall and the floor,
    // spins freely, and eventually rests at its radius.
-   GibBurst *b = &effects[0].visual;
    gibs_spawn_at(b, 0, fw_vec3(1, .3f, 0), 0, 0, fw_vec3(0, 0, 1.2f), 42, rigs[0].pivot);
    unsigned core = GIB_EYE;
    Gib *eye = b->pieces + core;
    for (unsigned i = 0; i < GIB_COUNT; i++)
       if (i != core)
          b->pieces[i].pose.origin.x = -2;
-   REQUIRE(fragments_release(world, &effects[0], &rigs[0], 0));
+   REQUIRE(fragments_release(world, &effects[0], &rigs[0]));
    bool bounced = false, turned = false, down = false, reflected = false;
    for (unsigned tick = 0; tick < 200; tick++)
    {
@@ -234,7 +250,7 @@ int main(int argc, char **argv)
    {
       GibBurst *burst = &effects[i].visual;
       gibs_spawn_at(burst, i, fw_vec3(0, .25f, i * 3.f), .66f, 0, fw_vec3(0, 0, 0), 42, rigs[i].pivot);
-      REQUIRE(fragments_release(world, &effects[i], &rigs[i], .66f));
+      REQUIRE(fragments_release(world, &effects[i], &rigs[i]));
       for (unsigned step = 0; step < 140; step++)
          fragments_step(world, gravity, effects, 4);
       unsigned stains = 0;
@@ -258,7 +274,7 @@ int main(int argc, char **argv)
    for (unsigned i = 0; i < 2; ++i)
    {
       gibs_spawn_at(&effects[i].visual, i, fw_vec3(0, 1, 0), 0, 0, (fw_vec3_t){0}, 17, rigs[i].pivot);
-      REQUIRE(fragments_release(world, &effects[i], &rigs[i], 0) == (i == 0));
+      REQUIRE(fragments_release(world, &effects[i], &rigs[i]) == (i == 0));
    }
    REQUIRE(!effects[1].id.value && fw_debris_stats(world).bodies == GIB_COUNT);
    fragments_step(world, gravity, effects, 2);
@@ -269,5 +285,5 @@ int main(int argc, char **argv)
    fw_physics_memory_t after = fw_physics_memory();
    fw_alloc_release(assets);
    REQUIRE(after.allocations - before.allocations == after.frees - before.frees);
-   puts("PASS  Free rotation, bounces, slopes, overlapping bursts, settling, expiry and cleanup");
+   puts("PASS  Pose handoff, free rotation, bounces, slopes, overlapping bursts, settling, expiry and cleanup");
 }

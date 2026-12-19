@@ -75,7 +75,7 @@ static float support(const GibBurst *burst, const Gib *g)
 
 void gibs_scale(GibBurst *b, fw_vec3_t feet, float scale)
 {
-   for (unsigned i = 0; i < GIB_PIECES; ++i)
+   for (unsigned i = 0; i < b->count; ++i)
    {
       Gib *g = &b->pieces[i];
       g->pose.origin = fw_lerp(feet, g->pose.origin, scale);
@@ -97,9 +97,9 @@ void gibs_spawn_at(
    assert(variant < 4);
 #endif
    float fan = 6.2831853f * ((seed * 2654435761u) >> 8) / 16777216.f;
-   *b = (GibBurst){.variant = variant, .ground = ground};
+   *b = (GibBurst){.variant = variant, .ground = ground, .count = GIB_PIECES};
    fw_vec3_t center = fw_add(feet, fw_vec3(0, .095f, 0));
-   for (unsigned i = 0; i < GIB_PIECES; i++)
+   for (unsigned i = 0; i < b->count; i++)
    {
       Gib *g = b->pieces + i;
       g->mesh = i < GIB_COUNT                          ? i
@@ -167,11 +167,43 @@ void gibs_spawn_at(
    }
 }
 
+// A thin sheet of fast blood tears into uneven streamers across the impact
+// direction. Give each jet its own speed and let smaller drops overtake it.
+void gibs_splash(GibBurst *b, fw_vec3_t impulse, uint32_t seed)
+{
+   assert(b->count == GIB_PIECES);
+   fw_vec3_t center = b->pieces[GIB_EYE].pose.origin;
+   fw_vec3_t forward = normal(impulse);
+   fw_vec3_t up = fabsf(forward.y) < .95f ? fw_vec3(0, 1, 0) : fw_vec3(1, 0, 0);
+   fw_vec3_t side = normal(cross(up, forward));
+   float phase = 6.2831853f * random01(&seed);
+   for (unsigned j = 0; j < GIB_JETS; ++j)
+   {
+      float angle = phase + j * 2.399963f + .35f * random01(&seed);
+      fw_vec3_t ray = rotate(side, forward, angle);
+      ray = fw_add(ray, fw_scale(forward, .95f * random01(&seed) - .53f));
+      float speed = 7 + 8 * random01(&seed);
+      for (unsigned k = j; k < GIB_DROPS + GIB_JETS; k += GIB_JETS)
+      {
+         bool jet = k < GIB_JETS;
+         Gib *g = &b->pieces[b->count++];
+         fw_vec3_t jitter = b->pieces[GIB_COUNT + k].axis;
+         g->mesh = jet ? GIB_SPURT : GIB_BLOOD;
+         g->pose.origin = fw_add(center, fw_scale(ray, .05f));
+         g->spin = random01(&seed) * 6.2831853f;
+         g->size = jet ? .010f + .018f * random01(&seed) : .003f + .011f * random01(&seed);
+         g->lifetime = .24f + .22f * random01(&seed);
+         float power = speed * (jet ? .84f : .48f + .89f * random01(&seed));
+         g->velocity = fw_add(impulse, fw_add(fw_scale(ray, power), fw_scale(jitter, 1.6f)));
+      }
+   }
+}
+
 static void advance(GibBurst *b, fw_vec3_t gravity, GibTrace trace, void *world)
 {
    const float dt = 1.f / GIB_HZ;
    ++b->tick;
-   for (unsigned i = trace ? GIB_COUNT : 0; i < GIB_PIECES; i++)
+   for (unsigned i = trace ? GIB_COUNT : 0; i < b->count; i++)
    {
       Gib *g = &b->pieces[i];
       if (g->hits >= 4 || b->tick * dt > g->lifetime)
@@ -180,7 +212,7 @@ static void advance(GibBurst *b, fw_vec3_t gravity, GibTrace trace, void *world)
       if (i >= GIB_COUNT)
       {
          // Air resistance slows the spray before the heavier fragments.
-         float drag = g->mesh == GIB_SPARK ? .995f : .988f;
+         float drag = i >= GIB_PIECES ? .92f : g->mesh == GIB_SPARK ? .995f : .988f;
          g->velocity = fw_scale(g->velocity, drag);
       }
       else
@@ -284,7 +316,13 @@ bool gibs_pose(const GibBurst *b, unsigned i, fw_part_pose_t *out)
       out->z = normal(cross(across, out->y));
       out->x = cross(out->y, out->z);
       stretch = g->mesh == GIB_SPARK ? 14.f : 1 + (g->mesh == GIB_SPURT ? 6.31f : 1.87f) * (1 - ease(t / .32f));
-      if (g->mesh == GIB_SPURT)
+      if (i >= GIB_PIECES)
+      {
+         out->x = rotate(out->x, out->y, g->spin);
+         out->z = cross(out->x, out->y);
+         stretch = 1 + (g->mesh == GIB_SPURT ? 7.f : 1.35f) * (1 - ease(t / .105f));
+      }
+      else if (g->mesh == GIB_SPURT)
          stretch *= .33f + .67f * ease(t / .068f);
       if (out->y.y < 0)
          stretch = fminf(stretch, (out->origin.y - b->ground) / scale);

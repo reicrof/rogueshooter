@@ -46,7 +46,31 @@ fw_debris_t *fragments_create(const struct fw_map_collider_t *map, fw_vec3_t gra
    return scene;
 }
 
-bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *rig, float yaw)
+// Convert the pose's unit basis columns to the axis-angle used by Fieldwork.
+// Each row is proportional to the same quaternion (x,y,z,w). Take the largest
+// diagonal to avoid losing the axis on poses near a half turn.
+static void set_rotation(fw_debris_body_t *body, const fw_part_pose_t *p)
+{
+   fw_vec3_t x = p->x, y = p->y, z = p->z;
+   const float q[4][4] = {
+       {1 + x.x - y.y - z.z, x.y + y.x, x.z + z.x, y.z - z.y},
+       {x.y + y.x, 1 - x.x + y.y - z.z, y.z + z.y, z.x - x.z},
+       {x.z + z.x, y.z + z.y, 1 - x.x - y.y + z.z, x.y - y.x},
+       {y.z - z.y, z.x - x.z, x.y - y.x, 1 + x.x + y.y + z.z}};
+   unsigned k = 0;
+   for (unsigned i = 1; i < 4; ++i)
+      if (q[i][i] > q[k][k])
+         k = i;
+   fw_vec3_t v = fw_vec3(q[k][0], q[k][1], q[k][2]);
+   float n = sqrtf(fw_dot(v, v));
+   if (n > 1e-6f)
+   {
+      body->axis = fw_scale(v, 1 / n);
+      body->angle = 2 * atan2f(n, q[k][3]);
+   }
+}
+
+bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *rig)
 {
    fw_debris_body_t bodies[GIB_COUNT];
    fw_shape_t shapes[GIB_COUNT][FW_SHAPES_PER_BODY];
@@ -76,8 +100,6 @@ bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *
       bodies[i] = (fw_debris_body_t){
           .key = i,
           .position = g->pose.origin,
-          .axis = {0, 1, 0},
-          .angle = yaw,
           .spin = fw_scale(g->axis, g->spin),
           .velocity = g->velocity,
           .shapes = shapes[i],
@@ -86,6 +108,7 @@ bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *
           .restitution = i == GIB_EYE ? .55f : .32f,
           .friction = i == GIB_EYE ? .36f : .75f,
           .lifetime = FRAGMENT_SUBSTEPS * (unsigned)ceilf(g->lifetime * GIB_HZ)};
+      set_rotation(&bodies[i], &g->pose);
    }
    if (fw_debris_spawn(scene, bodies, GIB_COUNT, FRAGMENT_HZ / 10, &effect->id) == FW_DEBRIS_OK)
       return true;
@@ -123,7 +146,8 @@ void fragments_step(fw_debris_t *scene, fw_vec3_t gravity, FragmentBurst *effect
             continue;
          Gib *g = &burst->pieces[j];
          fw_debris_pose_t p = sample.current;
-         g->pose = (fw_part_pose_t){p.origin, p.x, p.y, p.z, {0}};
+         // Let wing and jaw flex relax after separation.
+         g->pose = (fw_part_pose_t){p.origin, p.x, p.y, p.z, {.85f * g->pose.weights[0]}};
          g->velocity = sample.velocity;
       }
       effect->active = burst->tick < 2 * GIB_HZ;
