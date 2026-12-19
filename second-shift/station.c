@@ -61,14 +61,18 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
        .center = {-7.17f, .818f, -13.98f},
        .size = {3.012f, .079f, 1.013f},
        .axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-   h->physics = fragments_create(&top, fw_physics_gravity(e->world));
+   const fw_map_collider_t *solids = !strcmp(e->level.start->name, "Test shed") ? fw_map_colliders(map->asset) : &top;
+   h->physics = fragments_create(solids, fw_physics_gravity(e->world));
    return populate(h, e);
 }
 
 static void activate(fw_game_t *g, const fw_game_map_t *map)
 {
    relay_module.maps->activate(g, map);
-   ((Station *)g->state)->habitat = map->host;
+   Station *s = g->state;
+   s->habitat = map->host;
+   if (!strcmp(s->shift.relay.encounter->level.start->name, "Test shed"))
+      workshop_setup(g);
 }
 
 static void release(fw_game_map_t *map)
@@ -114,6 +118,8 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
 {
    Station *s = g->state;
    RelayEncounter *e = s->shift.relay.encounter;
+   if (workshop_event(g, ev))
+      return;
    if (ev->type == FW_GAME_KEY_DOWN && !ev->repeat && ev->key == FW_KEY_B && ev->action < 0)
       s->show_colliders = !s->show_colliders;
    bool restart = fw_game_event_pressed(ev) && ev->action == RESTART && fw_game_paused(g);
@@ -122,6 +128,8 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
    shift_module().event(g, ev);
    if (restart && !fw_game_paused(g) && (!populate(s->habitat, e) || !arsenal_reset(&s->arsenal)))
       fw_game_exit(g, 1);
+   if (restart && !fw_game_paused(g) && s->lab.active && s->lab.map == 0)
+      workshop_setup(g);
    if (!pending && e->run.pending_shot)
       s->arsenal.tap = fw_game_play_view(g, fw_game_alpha(g));
 }
@@ -273,10 +281,11 @@ static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *
    Station *s = g->state;
    shift_module().overlay(g, view, scene, out);
    arsenal_overlay(g, view, out);
+   workshop_overlay(g);
    if (s->show_colliders)
    {
       fw_ui_canvas_t *hud = &s->shift.relay.hud;
-      fw_ui_text(hud, 26, 96, FW_UI_BODY, 16, 1, 0x73ffe1ff, "B  /  Gib colliders");
+      fw_ui_text(hud, 26, s->lab.active ? hud->height - 105 : 96, FW_UI_BODY, 16, 1, 0x73ffe1ff, "B  /  Gib colliders");
       collider_overlay(g, view, out);
    }
 }

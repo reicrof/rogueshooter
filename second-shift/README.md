@@ -11,6 +11,7 @@ Unpack the Linux x86-64 archive into an empty directory and run `./second-shift`
 | WASD and mouse | Walk and look |
 | Left mouse | Fire, hold for automatic fire |
 | Space | Jump |
+| F1 | Enter the test shed or resume your run |
 | 1 – 4 | Forge, shotgun, lever action, revolver |
 | 5 – 8 | Sidearm, Patrol, melee, throwable |
 | R during play | Reload the equipped weapon. Empty weapons reload automatically. |
@@ -26,6 +27,25 @@ Unpack the Linux x86-64 archive into an empty directory and run `./second-shift`
 Every weapon retains its own ammo and upgrades. Hold fire to repeat at the current recipe cadence. Switching cancels a reload. Each Inspector drops one ticket, usable for either upgrades or repairs. Core bonuses apply across the arsenal and also raise the corresponding Forge stat. Melee uses reach and a timed strike in place of gunfire and ammunition. Throwables follow a gravity arc, burst on contact and can repeat their blast with split upgrades.
 
 The right glove stays on the sampled grip. The left follows the fore-end, pump, magazine or reload point. Travel, landing, cycling and recoil are layered in camera space in `hands.c`. Replace the independent `assets/gloves.glb` to reskin them. Preserve the part names, pivots and metre scale from `art/equipment.py`. Grip, Trigger, Cradle and Sleeve are separate nodes. Load and Flash are effects. The authored gun meshes live in `../weapon-kit/assets`, with sockets and motion tracks in the JSON recipes.
+
+### F1 test shed
+
+**F1** puts the run aside and enters a separate playable firing range. Press **F1** again from any test destination to restore the run, including player location, pause state, enemies, opened gates, core, ticket count and weapon inventory. Cosmetic debris clears on return. The return point lives in memory until you quit. F12 and the engine console retain their usual functions.
+
+Use **Up / Down** to select a row, **Left / Right** to choose a value, and **Enter** to apply it. **Tab** hides or shows the panel. Movement, firing, reloading and jumping work with the panel open.
+
+| Row | What to try |
+| --- | --- |
+| Enemy | Spawn a pack, one of four Burrling variants, an Inspector, or an empty range. Each spawn resets the shed. |
+| Map | Jump directly to Platform 12, Turbine Hall or Freight Quay with the current test loadout. Choose Test shed to return to the range. |
+| Weapon | Equip any family. Number keys 1 through 8 also work. |
+| Upgrade | Press T to select a stat, then apply a free rank change, set all ranks, or test a core modifier. |
+| Item | Add a ticket, damage or repair the suit, refill ammo, or arm Night Call. Try the phone and vending machine with E. |
+| Burrling AI | Switch between Watch and Chase. The Inspector uses its own pursuit logic. |
+
+The three backstops count individual projectile hits and centre hits, including each shotgun pellet. The distance is measured from the camera to the last target hit. Press **B** to inspect fragment colliders. Selecting a new test area or enemy resets health, temporary items, ammo and scores.
+
+Run `make -C second-shift shed` to rebuild just the test map. The keyboard regression runs as `./check --shed` from the build folder. The target `make -C second-shift showcase` records a short HUD-free gameplay clip.
 
 ### Route
 

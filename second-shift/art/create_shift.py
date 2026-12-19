@@ -145,8 +145,12 @@ def platform():
     # The gangway leads to the dispatch tower. A pair of utility boxes
     # and a handset hang under the battered blue hood of the payphone.
 
-    solid("Night call",(3.21,3.7,1.18),(.96,.78,2.36))
+    payphone(m)
     solid("Number board",(2.276,.68,1.5),(.16,.16,3.))
+    finish(m)
+
+def payphone(m):
+    solid("Night call",(3.21,3.7,1.18),(.96,.78,2.36))
     m.box(iron,(3.21,3.74,.73),(.28,.27,1.5))
     m.solid(teal,(3.21,3.88,1.714),(.97,.24,1.226),.19)
     m.box(teal,(3.21,3.61,2.283),(.979,.68,.12),(8,0,0))
@@ -160,7 +164,6 @@ def platform():
     for h in (1.43,1.845):
         m.tube(red,(3.009,3.399,h),(3.009,3.53,h),.088)
     line(m,(3.009,3.43,1.392),(3.337,3.48,1.3),.53,.018)
-    finish(m)
 
 def tower():
     m = Mesh("Dispatch")
@@ -698,7 +701,87 @@ def inspector():
     leg.solid(coal,(0,-.077,-.644),(.201,.364,.176),.36)
     finish(leg)
 
+def proving_room():
+    """The night depot. A clear centre lane and vault tests to either side."""
+    m=Mesh("Test shed")
+    block(m,cement,(0,3,-.21),(16,22,.42))
+    for i in range(-7,14):
+        for x in [-6,-3,0,3,6]:
+            m.box(iron if x else teal,(x,i,.003),(2.974,.977,.007))
+        for x in [-4.5,-1.5,1.5,4.5]:
+            m.box(cream,(x,i,.012),(.07,.68,.012))
+        if i%3==0:
+            for x in [-3,0,3]:
+                m.box(zinc,(x,i,.011),(2.24,.052,.014))
+                for dx in [-1,1]:
+                    m.box(amber,(x+dx,i,.022),(.12,.085,.02))
+    for side in [-1,1]:
+        x=side*8
+        block(m,brick,(x,3,1.05),(.32,22,2.1))
+        solid("Glazing",(x,3,3.6),(.22,22,3.4))
+        for y in [-7,-3,1,5,9,13]:
+            m.box(iron,(x*.978,y,2.75),(.34,.32,5.5))
+            m.box(red,(x*.97,y,.48),(.42,.37,.96))
+            m.box(iron,(x*.75,y,4.64),(4.56,.19,.21),(0,-side*21,0))
+            if y<13:
+                m.box(iron,(x,y+2,2.21),(.53,4,.17))
+                for offset in [1,2,3]:
+                    m.box(coal,(x,y+offset,3.78),(.08,.08,3.09))
+                for h in [3.68,5.19]:
+                    m.box(iron,(x,y+2,h),(.18,4,.12))
+                line(m,(x*.92,y,3.99),(x*.92,y+4,3.99),.62)
+        for h in [.6,1.67]:
+            m.tube(teal,(side*7.65,-7,h),(side*7.65,13,h),.13)
+            for y in range(-6,13,2):
+                m.tube(zinc,(side*7.65,y,h),(side*7.65,y+.11,h),.152)
+    for y in [-8,14]:
+        block(m,brick,(0,y,2.72),(16,.31,5.44))
+        panes(m,0,y+(.18 if y<0 else -.18),4.18,16,.913)
+        m.box(teal,(0,y+(.17 if y<0 else -.17),1.45),(15.6,.11,2.8))
+    for y in [-7,-3,1,5,9,13]:
+        m.box(iron,(0,y,5.34),(16,.28,.38))
+        for x in [-5,0,5]:
+            m.box(coal,(x,y,5.05),(2.6,.38,.23))
+            m.box(ivory,(x,y,4.92),(2.33,.29,.07))
+    for x in [-5,5]:
+        m.box(coal,(x,3,5.69),(6,22,.2))
+    for x in [-2,2]:
+        m.box(zinc,(x,3,5.52),(.24,22,.26))
+    for x in [-3,0,3]:
+        m.box(iron,(x,12.8,1.67),(2.72,.19,3.36))
+        solid('Backstop',(x,12.8,1.67),(2.72,.19,3.36))
+        for i,mat in enumerate([coal,cream,red,cream,red,amber]):
+            y=12.667-i*.022
+            m.tube(mat,(x,y,1.58),(x,y-.024,1.58),[1.02,.908,.71,.52,.31,.115][i],n=36)
+        m.box(amber,(x,12.68,3.01),(1.69,.07,.076))
+        for i in range(2+int(x/3)):
+            m.box(cream,(x-.5+i*.2,12.679,.315),(.116,.048,.299),(0,22,0))
+    for x,y,h in [(-3,1,.34),(3,-.8,.55),(5.84,6,1.19),(-5.73,8,.89)]:
+        block(m,teal,(x,y,h/2),(1.76,.68,h))
+        m.box(iron,(x,y,h),(1.82,.69,.033))
+        for dx in [-.68,.68]:
+            m.box(zinc,(x+dx,y,h*.5),(.096,.707,h+.043))
+        for dx in range(-2,3):
+            m.box(cream,(x+.147*dx,y-.349,h*.5),(.069,.018,.161),(0,23,0))
+    stores(m,-5.12,4.97,0)
+    payphone(m)
+    generator(m,5.88,-4,0)
+    block(m,teal,(-5.89,-4,.492),(2.14,1.35,.984))
+    m.box(zinc,(-5.89,-4,1),(2.19,1.4,.049))
+    kettle(m,-6.36,-4,1.03)
+    for x in [-6.3,6.3]:
+        signal(m,x,11,0)
+    finish(m)
+    marker('Test shed','player',(0,-5.95,.93))
+    marker('Test shed','exit',(0,16,.51))  # Inert extraction beyond the backstop
+    marker('Test shed','warden',(0,9.32,.93))
+    write_map(dest/'maps/test-shed.glb')
+
+
 dest=Path(sys.argv[sys.argv.index('--')+1]).resolve()
+if '--shed' in sys.argv:
+    proving_room()
+    sys.exit(0)
 platform()
 tower()
 station()

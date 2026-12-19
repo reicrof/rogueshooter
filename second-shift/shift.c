@@ -282,7 +282,29 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
 static void overlay(fw_game_t *game, const fw_view_t *view, const fw_scene_draw_t *scene, fw_frame_overlay_t *out)
 {
    Shift *s = game->state;
-   relay_overlay(game, view, scene, out);
+   if (!fw_game_paused(game) && !strcmp(s->relay.encounter->level.start->name, "Test shed"))
+   {
+      // No extraction or core objective in free practice.
+      fw_ui_canvas_t *ui = &s->relay.hud;
+      fw_game_ui_begin(game, ui);
+      float x = ui->width * .5f, y = ui->height * .5f, bottom = ui->height - 72;
+      unsigned color = relay_aim(game, view, scene).value ? 0xffca87ff : 0xfff3dfff;
+      for (int side = -1; side <= 1; side += 2)
+      {
+         fw_ui_rect(ui, (fw_ui_rect_t){x + side * 7 - 2, y - 1, 4, 2}, color);
+         fw_ui_rect(ui, (fw_ui_rect_t){x - 1, y + side * 7 - 2, 2, 4}, color);
+      }
+      int hp = s->relay.encounter->run.health;
+      char text[48];
+      snprintf(text, sizeof text, "SUIT  %d     /     %u tickets", hp, s->tickets);
+      fw_ui_rounded_rect(ui, (fw_ui_rect_t){22, bottom, 246, 50}, 5, 0x231e30fb);
+      fw_ui_text(ui, 37, bottom + 4, FW_UI_HEADING, 17, 0, 0xffedcfff, text);
+      fw_ui_rect(ui, (fw_ui_rect_t){38, bottom + 33, 210, 5}, 0x42575eff);
+      fw_ui_rect(ui, (fw_ui_rect_t){38, bottom + 33, 2.1f * hp, 5}, 0x8ee0ceff);
+      out->ui = ui;
+   }
+   else
+      relay_overlay(game, view, scene, out);
    service_prompt(game);
    RelayRun *run = &s->relay.encounter->run;
    uint64_t tick = run->time.game_ticks;

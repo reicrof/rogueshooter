@@ -41,9 +41,47 @@ typedef struct
    Burrling *animals;
 } Habitat;
 
+// Host-owned so replacing the live map never loses the return point.
+typedef struct
+{
+   RelayRun run;
+   unsigned room, tickets, phone, rooms, wardens;
+   bool paused, menu, colliders;
+   fw_vec3_t position, velocity;
+   Loadout kit;
+   struct
+   {
+      bool visited, gate, reward;
+   } doors[RELAY_ENTITY_CAPACITY];
+   struct
+   {
+      int health;
+      fw_vec3_t at, velocity;
+      uint64_t flash;
+   } guards[RELAY_ENTITY_CAPACITY];
+   Burrling pack[ROOSTS];
+} ReturnPoint;
+
+typedef struct
+{
+   ReturnPoint saved;
+   bool active, hidden;
+   unsigned row, choice[6], map, formation;
+   unsigned rings, bulls;
+   float distance;
+   const char *notice;
+} Workshop;
+
+bool workshop_event(fw_game_t *g, const fw_game_event_t *ev);
+bool workshop_score(fw_game_t *g, fw_vec3_t eye, fw_vec3_t dir);
+void workshop_overlay(fw_game_t *g);
+void workshop_setup(fw_game_t *g);
+#define SHED_MAP "assets/maps/test-shed.glb"
+
 typedef struct
 {
    Shift shift;
+   Workshop lab;
    Habitat *habitat;
    Arsenal arsenal;
    bool show_colliders, pacified;

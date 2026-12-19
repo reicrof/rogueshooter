@@ -291,6 +291,8 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
          dir = ray.forward;
          fw_alloc_tmp_end(&temp);
       }
+      if (!target.value)
+         struck |= workshop_score(g, view.camera.eye, dir);
       struck |= hit(s, target, pellets > 1 ? 1 : 1 + (int)(power / 42), dir, tick);
    }
    return struck;

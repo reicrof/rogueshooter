@@ -564,6 +564,213 @@ static bool services(fw_game_t *g)
    ((Run *)g->state)->services = true;
    return station_module().init(g);
 }
+static void shoot_once(void)
+{
+   SDL_Event e = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN};
+   e.button.button = SDL_BUTTON_LEFT;
+   e.button.down = true;
+   SDL_PushEvent(&e);
+   e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+   e.button.down = false;
+   SDL_PushEvent(&e);
+}
+
+// Capture real fixed ticks through the same keyboard, camera and combat path.
+// Readback precedes the HUD. Leave captions and overlays out of the footage.
+static void showcase(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Station *s = &test->station;
+   RelayRun *r = &s->shift.relay.encounter->run;
+   unsigned frame = test->frame++;
+   if (!(frame % 2))
+   {
+      char path[64];
+      snprintf(path, sizeof path, "show/%04u.png", frame / 2);
+      CHECK(readback(g->renderer, info, test->capture_target, path));
+   }
+   if (frame == 24)
+      press(SDL_SCANCODE_2);
+   if (frame == 113 || frame == 176 || frame == 335 || frame == 412 || frame == 546 || frame == 666 || frame == 758 ||
+       frame == 842)
+      shoot_once();
+   if (frame == 186 || frame == 564 || frame == 681)
+      press(SDL_SCANCODE_R);
+   if (frame == 275)
+      press(SDL_SCANCODE_F1);
+   if (frame == 294 || frame == 368)
+   {
+      Loadout *k = &s->arsenal.kit;
+      CHECK(arsenal_tune(k, (wk_levels_t){{frame == 294 ? 2 : 5, frame == 294 ? 2 : 5}}, r->time.game_ticks));
+   }
+   if (frame == 429)
+      key(SDL_SCANCODE_W, true);
+   if (frame == 440)
+      press(SDL_SCANCODE_SPACE);
+   if (frame == 476)
+      key(SDL_SCANCODE_W, false);
+   if (frame == 495)
+      press(SDL_SCANCODE_4);
+   if (frame == 519)
+      CHECK(arsenal_tune(&s->arsenal.kit, (wk_levels_t){{5, 4, 4}}, r->time.game_ticks));
+   if (frame == 646)
+      press(SDL_SCANCODE_1);
+   if (frame == 737)
+      press(SDL_SCANCODE_7);
+   if (frame == 809)
+      press(SDL_SCANCODE_8);
+   if (frame == 904)
+      press(SDL_SCANCODE_F1);
+   if (frame == 940)
+   {
+      CHECK(!s->lab.active);
+      puts("PASS  Gameplay reel with weapon cycles and F1 return");
+      fw_game_exit(g, 0);
+      return;
+   }
+   int target = frame < 125                   ? 0
+                : frame < 181                 ? 5
+                : frame >= 293 && frame < 350 ? 0
+                : frame >= 370 && frame < 428 ? 1
+                                              : -1;
+   float pitch = -.075f, yaw = 0;
+   if (target >= 0)
+   {
+      Burrling *b = s->habitat->animals + target;
+      if (b->struck)
+         return;
+      fw_vec3_t d = fw_sub(fw_add(b->feet, fw_vec3(0, .23f, 0)), relay_camera(g, 1).eye);
+      pitch = atan2f(d.y, hypotf(d.x, d.z));
+      yaw = atan2f(d.x, -d.z);
+   }
+   if (frame < 28)
+      return;
+   SDL_Event ev = {.type = SDL_EVENT_MOUSE_MOTION};
+   ev.motion.xrel = remainderf(yaw - r->yaw, 6.283185f) * .17f / .0023f;
+   ev.motion.yrel = (r->pitch - pitch) * .17f / .0023f;
+   SDL_PushEvent(&ev);
+}
+
+static void shed_check(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Station *s = &test->station;
+   RelayEncounter *e = s->shift.relay.encounter;
+   RelayRun *r = &e->run;
+   Loadout *k = &s->arsenal.kit;
+   Workshop *lab = &s->lab;
+   unsigned frame = test->frame++;
+   switch (frame)
+   {
+      case 3:
+         shoot_once();
+         break;
+      case 6:
+         CHECK(r->shots == 1 && k->weapons[FORGE].ammo == 9);
+         press(SDL_SCANCODE_F1);
+         break;
+      case 9:
+         CHECK(lab->active && !lab->map && !strcmp(r->room->name, "Test shed") && s->pacified);
+         CHECK(!r->shots && s->shift.tickets == 4);
+         CHECK(readback(g->renderer, info, test->capture_target, "shed.png"));
+         if (SDL_getenv("SHIFT_HOLD_SHED"))
+         {
+            printf("SHED READY\n");
+            fflush(stdout);
+            SDL_Delay(1700);
+         }
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 12:
+         CHECK(!s->habitat->animals[0].released && s->habitat->animals[1].released);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 15:
+         CHECK(k->slot == SHOTGUN);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 18:
+         CHECK(k->weapons[SHOTGUN].gun.levels.rank[0] == 1);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_RETURN);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 21:
+         CHECK(s->shift.tickets == 5 && r->health == 60);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 30:
+         r->pitch = .005f;
+         shoot_once();
+         break;
+      case 47:
+         CHECK(lab->rings > 0 && lab->bulls > 0);
+         CHECK(!s->pacified && s->habitat->animals[0].behavior == CHASING);
+         CHECK(readback(g->renderer, info, test->capture_target, "shed-chase.png"));
+         press(SDL_SCANCODE_TAB);
+         break;
+      case 50:
+         CHECK(lab->hidden);
+         press(SDL_SCANCODE_TAB);
+         press(SDL_SCANCODE_UP);
+         press(SDL_SCANCODE_UP);
+         press(SDL_SCANCODE_UP);
+         press(SDL_SCANCODE_UP);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 54:
+      case 58:
+      case 62:
+         CHECK(lab->active && lab->map == 1 + (frame - 54) / 4);
+         CHECK(!strcmp(r->room->name, (frame == 54 ? "Platform 12" : frame == 58 ? "Turbine Hall" : "Freight Quay")));
+         CHECK(k->slot == SHOTGUN && k->weapons[SHOTGUN].gun.levels.rank[0] == 1);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 66:
+         CHECK(lab->active && !lab->map);
+         press(SDL_SCANCODE_UP);
+         for (unsigned i = 0; i < 4; i++)
+            press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 70:
+         CHECK(r->room->living == 1 && s->habitat->animals[0].released);
+         press(SDL_SCANCODE_F1);
+         break;
+      case 75:
+         CHECK(!lab->active && !s->pacified && r->health == 100 && !s->shift.tickets);
+         CHECK(r->shots == 1 && k->weapons[FORGE].ammo == 9 && k->slot == FORGE);
+         CHECK(k->weapons[SHOTGUN].gun.levels.rank[0] == 0 && r->time.game_ticks < 20);
+         CHECK(e->level.room_count == 3 && r->room->living == 2 && !s->habitat->animals[0].released);
+         CHECK(fabsf(fw_entity_position(g->entities, r->player).z - 9.35f) < .05f);
+         press(SDL_SCANCODE_ESCAPE);
+         break;
+      case 78:
+         CHECK(fw_game_paused(g));
+         press(SDL_SCANCODE_F1);
+         break;
+      case 81:
+         CHECK(lab->active && !fw_game_paused(g));
+         press(SDL_SCANCODE_F1);
+         break;
+      case 84:
+         CHECK(!lab->active && fw_game_paused(g) && s->shift.relay.menu);
+         puts("PASS  F1, pack, single, Inspector, AI, items, guns, ranks, map starts, paused and live return");
+         fw_game_exit(g, 0);
+         break;
+   }
+}
+
 static void configurations(fw_game_t *g)
 {
    Station *s = g->state;
@@ -759,6 +966,19 @@ int main(int argc, char **argv)
       }
       m.camera = impact_camera;
       m.presented = impact_frame;
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--showcase"))
+   {
+      cfg.width = 960;
+      cfg.height = 540;
+      m.camera = relay_camera;
+      m.presented = showcase;
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--shed"))
+   {
+      m.camera = relay_camera;
+      m.presented = shed_check;
+      cfg.title = "Second Shift / Test shed verification";
    }
    else if (argc > 1 && !strcmp(argv[1], "--weapons"))
    {

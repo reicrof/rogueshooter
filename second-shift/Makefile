@@ -13,18 +13,21 @@ CPPFLAGS += -DNDEBUG
 endif
 CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
 LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
-COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o arsenal.o hands.o pursuit.o collider_overlay.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
+COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o workshop.o arsenal.o hands.o pursuit.o collider_overlay.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
 SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/colliders.frag.spv $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
 GUNS := $(addprefix $(OUT)/assets/,forge.glb lever.glb shotgun.glb sidearm.glb revolver.glb melee.glb throwable.glb)
-DATA := $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav
+DATA := $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/maps/test-shed.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav
 
 .PHONY: all run art check capture
 all: $(OUT)/second-shift
 run: all
 	cd $(OUT) && DHOP=0 ./second-shift
-art:
+.PHONY: shed
+shed:
+	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)" --shed
+art: shed
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/equipment.py
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)"
 check: $(OUT)/check physics-check check-routes
@@ -87,6 +90,7 @@ $(OUT)/assets/%: $(ENGINE_DIR)/assets/%
 -include $(wildcard $(OUT)/*.d $(OUT)/shaders/*.d)
 
 check-routes: $(OUT)/check
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --shed
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --weapons
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --ai
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --gibs
@@ -135,3 +139,9 @@ colliders: $(OUT)/check
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --collider-sheet
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --colliders
 	python3 art/collider_reel.py "$(OUT)"
+
+.PHONY: showcase
+showcase: $(OUT)/check
+	mkdir -p $(OUT)/show examples
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --showcase
+	ffmpeg -loglevel error -y -framerate 30 -i $(OUT)/show/%04d.png -frames:v 471 -an -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart examples/second-shift-gameplay.mp4
