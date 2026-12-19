@@ -1,5 +1,6 @@
 {
   "id": "melee",
+  "library": "melee",
   "inputs": ["damage","speed","reach","stagger"],
   "stats": {
     "damage": ["damage",[16,22,28,34,40,46]],

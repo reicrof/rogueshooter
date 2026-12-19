@@ -1,5 +1,6 @@
 {
   "id": "revolver",
+  "library": "revolver",
   "inputs": ["capacity","damage","precision"],
   "stats": {
     "rounds": ["capacity",[4,5,6,8,10,12]],

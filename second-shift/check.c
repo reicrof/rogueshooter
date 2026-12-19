@@ -231,7 +231,7 @@ static void drive(fw_game_t *g, fw_frame_info_t info)
    if (next >= SDL_arraysize(route))
       return;
    float dx = route[next][0] - p.x, dz = -route[next][1] - p.z;
-   // Take two real hits before clearing the platform. Visit both counters,
+   // Take a real hit before clearing the platform. Visit both counters,
    // then let the hall guards knock the player down to verify Night Call.
    bool errand = test->services && next == 1 && test->detour < 4;
    if (errand)
@@ -287,18 +287,36 @@ static void drive(fw_game_t *g, fw_frame_info_t info)
    float yaw = atan2f(dx, -dz), pitch = -.053f;
    float closest = 58;
    bool shoot = false;
-   bool wait_for_hit = test->services && ((test->detour < 2 && !r->shots && r->health > 60) || r->upgrade);
+   bool wait_for_hit = test->services && r->upgrade;
    if (test->services && r->room != enc->level.start)
       walk = false;
-   for (unsigned i = 0; i < enc->level.warden_count; ++i)
+   for (unsigned i = 0; i < enc->level.warden_count + (test->station.habitat ? ROOSTS : 0); ++i)
    {
       if (wait_for_hit)
          break;
-      const Warden *w = &enc->level.wardens[i];
-      if (w->room != r->room || w->health <= 0)
-         continue;
       fw_camera_t cam = relay_camera(g, 1);
-      fw_vec3_t d = fw_sub(fw_entity_position(g->entities, w->id), cam.eye);
+      fw_entity_id_t id;
+      fw_vec3_t pos;
+      if (i >= enc->level.warden_count)
+      {
+         Burrling *b = &test->station.habitat->animals[i - enc->level.warden_count];
+         if (b->struck || b->released || b->room != r->room || b->behavior == WATCHING)
+            continue;
+         id = b->id;
+         pos = fw_add(b->feet, fw_vec3(0, .23f, 0));
+      }
+      else
+      {
+         // Clear the pack first. Leave one Inspector for the Stores damage check.
+         if (test->services && test->detour < 2 && r->room->living == 1 && r->health == 100)
+            continue;
+         const Warden *w = &enc->level.wardens[i];
+         if (w->room != r->room || w->health <= 0)
+            continue;
+         id = w->id;
+         pos = fw_entity_position(g->entities, id);
+      }
+      fw_vec3_t d = fw_sub(pos, cam.eye);
       float dist = hypotf(d.x, d.z);
       if (dist >= closest)
          continue;
@@ -309,7 +327,7 @@ static void drive(fw_game_t *g, fw_frame_info_t info)
       fw_scene_draw_t scene = fw_game_build_scene(g, &v, 1);
       fw_entity_id_t hit = relay_aim(g, &v, &scene);
       fw_alloc_tmp_end(&temp);
-      if (hit.value != w->id.value)
+      if (hit.value != id.value)
          continue;
       yaw = cam.yaw;
       pitch = cam.pitch;
@@ -546,6 +564,119 @@ static bool services(fw_game_t *g)
    ((Run *)g->state)->services = true;
    return station_module().init(g);
 }
+static void configurations(fw_game_t *g)
+{
+   Station *s = g->state;
+   Loadout *k = &s->arsenal.kit;
+   Loadout saved = *k;
+   RelayRun *r = &s->shift.relay.encounter->run;
+   uint64_t tick = r->time.game_ticks;
+   r->time.game_ticks = 200;
+   unsigned count = 0, forms = 0;
+   fw_view_t view = fw_game_play_view(g, 1);
+   for (unsigned slot = 0; slot < SLOTS; slot++)
+   {
+      unsigned seen = 0;
+      k->slot = slot;
+      wk_state_t *w = &k->weapons[slot].gun;
+      for (unsigned combo = 0; combo < 1296; combo++)
+      {
+         unsigned v = combo;
+         wk_levels_t levels = {0};
+         for (unsigned j = 0; j < 4; j++, v /= 6)
+            levels.rank[j] = v % 6;
+         if (!wk_equip(w, weapon_names[slot], levels))
+            continue;
+         wk_result_t result;
+         CHECK(wk_begin(w, 195, &result));
+         seen |= 1u << result.form;
+         for (unsigned mode = 0; mode < 2; mode++)
+         {
+            fw_alloc_tmp_t tmp = fw_alloc_tmp_begin(g->frame);
+            k->reload_ticks = mode && slot != MELEE ? 75 : 0;
+            k->reload = 171;
+            k->run = mode ? 0 : 1;
+            k->lift = mode ? 1 : 0;
+            fw_frame_overlay_t out = {0};
+            unsigned quads = s->shift.relay.hud.count;
+            arsenal_overlay(g, &view, &out);
+            s->shift.relay.hud.count = quads;
+            CHECK(out.parts.count >= 4);
+            for (unsigned j = 0; j < out.parts.count; j++)
+            {
+               const fw_part_batch_t *batch = &out.parts.batches[j];
+               CHECK(batch->part && batch->count);
+               for (unsigned m = 0; m < batch->count; m++)
+               {
+                  const fw_part_pose_t *p = batch->poses + m;
+                  CHECK(
+                      isfinite(fw_dot(p->origin, p->origin)) && fw_dot(p->x, p->x) > 0 && fw_dot(p->y, p->y) > 0 &&
+                      fw_dot(p->z, p->z) > 0);
+               }
+            }
+            fw_alloc_tmp_end(&tmp);
+         }
+         count++;
+      }
+      forms += __builtin_popcount(seen);
+   }
+   *k = saved;
+   r->time.game_ticks = tick;
+   printf("Checked %u rank combinations across %u forms\n", count, forms);
+   CHECK(count == 6768 && forms == 46);
+}
+static void bench(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Station *s = &test->station;
+   s->pacified = true;
+   Loadout *k = &s->arsenal.kit;
+   RelayRun *r = &s->shift.relay.encounter->run;
+   unsigned frame = test->frame++, slot = frame / 154, t = frame % 154;
+   if (!frame)
+      configurations(g);
+   if (t == 0)
+      press(SDL_SCANCODE_1 + slot);
+   if (t == 16)
+   {
+      CHECK(k->slot == slot);
+      SDL_Event e = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN};
+      e.button.button = SDL_BUTTON_LEFT;
+      e.button.down = true;
+      SDL_PushEvent(&e);
+      e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+      e.button.down = false;
+      SDL_PushEvent(&e);
+   }
+   if (t == 21)
+      CHECK(r->shots == slot + 1);
+   if (t == 52)
+      press(SDL_SCANCODE_R);
+   if (t == 60 && slot != MELEE)
+      CHECK(k->reload_ticks);
+   if (t == 145)
+      CHECK(!k->reload_ticks && k->weapons[slot].ammo == weapon_capacity(&k->weapons[slot].gun));
+   if (t == 16 || t == 23 || t == 82 || t == 150)
+   {
+      char path[80];
+      snprintf(path, sizeof path, "pose-%u-%u.png", slot, t);
+      CHECK(readback(g->renderer, info, test->capture_target, path));
+   }
+   if (t == 138)
+   {
+      wk_state_t *gun = &k->weapons[slot].gun;
+      wk_levels_t levels = {0};
+      for (unsigned i = 0; wk_axis(gun->recipe, i); i++)
+         levels.rank[i] = 5;
+      CHECK(arsenal_tune(k, levels, r->time.game_ticks));
+   }
+   if (test->frame == 154 * SLOTS)
+   {
+      puts("PASS  All weapon keys, trigger, ammunition, reload and retargeting");
+      fw_game_exit(g, 0);
+   }
+}
+
 static void hunt(fw_game_t *g, fw_frame_info_t info)
 {
    (void)info;
@@ -628,6 +759,13 @@ int main(int argc, char **argv)
       }
       m.camera = impact_camera;
       m.presented = impact_frame;
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--weapons"))
+   {
+      cfg.width = 800;
+      cfg.height = 450;
+      m.camera = relay_camera;
+      m.presented = bench;
    }
    else if (argc > 1)
    {

@@ -3,10 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-enum
-{
-   EYE_CREATURE = 200
-};
 static const char *const breeds[BURRLINGS] = {"Briar", "Ripsaw", "Hoarfrost", "Nightbloom"};
 static const float scale = 2.f;
 static const struct
@@ -86,7 +82,8 @@ static void release(fw_game_map_t *map)
 static bool start(fw_game_t *g)
 {
    Station *s = g->state;
-   if (!shift_module().init(g))
+   s->shift.custom = true;
+   if (!shift_module().init(g) || !arsenal_init(g))
       return false;
    for (unsigned i = 0; i < BURRLINGS; i++)
    {
@@ -120,12 +117,13 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
    if (ev->type == FW_GAME_KEY_DOWN && !ev->repeat && ev->key == FW_KEY_B && ev->action < 0)
       s->show_colliders = !s->show_colliders;
    bool restart = fw_game_event_pressed(ev) && ev->action == RESTART && fw_game_paused(g);
+   arsenal_event(g, ev);
    bool pending = e->run.pending_shot;
    shift_module().event(g, ev);
-   if (restart && !fw_game_paused(g) && !populate(s->habitat, e))
+   if (restart && !fw_game_paused(g) && (!populate(s->habitat, e) || !arsenal_reset(&s->arsenal)))
       fw_game_exit(g, 1);
    if (!pending && e->run.pending_shot)
-      s->aim = fw_game_play_view(g, fw_game_alpha(g)).forward;
+      s->arsenal.tap = fw_game_play_view(g, fw_game_alpha(g));
 }
 
 static void update(fw_game_t *g, bool paused)
@@ -133,17 +131,8 @@ static void update(fw_game_t *g, bool paused)
    Station *s = g->state;
    Relay *relay = &s->shift.relay;
    RelayRun *r = &relay->encounter->run;
-   // A click already has a captured target. For held fire queue the same
-   // ray Relay would sample on this tick, so walls and Inspectors occlude it.
-   if (!paused && !r->pending_shot && fw_game_action_down(g, FIRE) && fw_window_captured(g->window) &&
-       r->time.game_ticks + 1 >= r->next_shot)
-   {
-      r->pending_shot = true;
-      r->shot_target = relay_sample_target(g, 1);
-      s->aim = fw_game_play_view(g, 1).forward;
-   }
-   unsigned shots = r->shots;
-   fw_entity_id_t target = r->shot_target;
+   if (!paused)
+      arsenal_tick(g);
    shift_module().fixed_update(g, paused);
    if (paused)
       return;
@@ -158,18 +147,6 @@ static void update(fw_game_t *g, bool paused)
       Burrling *b = &h->animals[i];
       if (b->released)
          continue;
-      if (!b->struck && r->shots > shots && b->id.value == target.value)
-      {
-         b->struck = r->time.game_ticks;
-         // Carry the carbine's direction through the blast. Limit downward
-         // travel so a close shot still throws a readable fan of fragments.
-         b->impact = fw_scale(s->aim, r->upgrade == OVERCHARGE ? 2.2f : 1.23f);
-         b->impact.y = fmaxf(-.35f, b->impact.y) + .72f;
-         ++r->hits;
-         fw_entity_request_destroy(g->entities, b->id);
-         if (relay->confirm)
-            fw_audio_play(relay->audio, 0, relay->confirm, .35f, false);
-      }
       if (b->struck && (r->time.game_ticks - b->struck) * FW_TICK_DT >= s->burst[b->breed]->duration)
       {
          b->released = true;
@@ -288,12 +265,14 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       pick->entities = &b->id;
    }
    scene->parts = (fw_parts_t){parts, count};
+   arsenal_world(ctx, scene);
 }
 
 static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *scene, fw_frame_overlay_t *out)
 {
    Station *s = g->state;
    shift_module().overlay(g, view, scene, out);
+   arsenal_overlay(g, view, out);
    if (s->show_colliders)
    {
       fw_ui_canvas_t *hud = &s->shift.relay.hud;

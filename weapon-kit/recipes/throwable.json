@@ -1,5 +1,6 @@
 {
   "id": "throwable",
+  "library": "throwable",
   "inputs": ["power","radius","split","gravity"],
   "stats": {
     "damage": ["power",[20,30,40,50,60,70]],

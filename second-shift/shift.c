@@ -159,7 +159,8 @@ static bool start(fw_game_t *game)
    s->print = fw_renderer_load_post_shader(game->renderer, "grain.frag", 16);
    s->smooth = fw_renderer_load_post_shader(game->renderer, "smooth.frag", 0);
    return s->electric && s->coat && s->boot && s->print && s->smooth &&
-          wk_bind(&s->carbine, s->gun.recipe, fw_renderer_load_parts(game->renderer, wk_library(s->gun.recipe)));
+          (s->custom ||
+           wk_bind(&s->carbine, s->gun.recipe, fw_renderer_load_parts(game->renderer, wk_library(s->gun.recipe))));
 }
 
 static void update(fw_game_t *game, bool paused)
@@ -181,6 +182,8 @@ static void update(fw_game_t *game, bool paused)
       if (!fw_entity_teleport(game->entities, run->player, at, &stopped))
          fw_game_exit(game, 1);
    }
+   if (s->custom)
+      return;
    if (run->shots < s->shots || (s->upgrade && !run->upgrade))
       equip(s);
    if (run->upgrade != s->upgrade)
@@ -295,7 +298,7 @@ static void overlay(fw_game_t *game, const fw_view_t *view, const fw_scene_draw_
    cam.yaw -= .164f;
    cam.pitch += .051f + .036f * kick;
    fw_view_t basis = fw_view_prepare(cam, view->viewport);
-   if (wk_sample(&s->gun, tick, fw_game_alpha(game), &pose) &&
+   if (!s->custom && wk_sample(&s->gun, tick, fw_game_alpha(game), &pose) &&
        wk_meshes(&pose, &s->carbine, &basis, center, .73f, game->frame, &out->parts))
    {
       out->boxes = NULL;
@@ -333,7 +336,7 @@ fw_game_config_t shift_config(void)
    cfg.title = "RogueShooter   /   Second Shift";
    cfg.hdr = &hdr;
    cfg.level_bytes = 96u << 20;
-   cfg.instance_capacity = 1024;
+   cfg.instance_capacity = 2048;
    cfg.input.preferences_app = "Second Shift";
    return cfg;
 }

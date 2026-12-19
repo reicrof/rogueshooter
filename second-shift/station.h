@@ -1,9 +1,10 @@
 #pragma once
-#include "shift.h"
+#include "arsenal.h"
 #include "fragments.h"
 
 enum
 {
+   EYE_CREATURE = 200,
    BURRLINGS = 4,
    ROOSTS = 6
 };
@@ -44,7 +45,7 @@ typedef struct
 {
    Shift shift;
    Habitat *habitat;
-   fw_vec3_t aim;
+   Arsenal arsenal;
    bool show_colliders, pacified;
    fw_post_shader_t collider_shader;
    const fw_animated_model_t *model[BURRLINGS];

@@ -8,6 +8,7 @@ typedef struct
    Relay relay;
    fw_post_shader_t print, smooth;
    const fw_part_t *electric, *coat, *boot;
+   bool custom; // The playable station supplies its own arsenal.
    wk_art_t carbine;
    wk_state_t gun;
    unsigned shots;

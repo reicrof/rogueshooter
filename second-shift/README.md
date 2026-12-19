@@ -11,11 +11,21 @@ Unpack the Linux x86-64 archive into an empty directory and run `./second-shift`
 | WASD and mouse | Walk and look |
 | Left mouse | Fire, hold for automatic fire |
 | Space | Jump |
+| 1 – 4 | Forge, shotgun, lever action, revolver |
+| 5 – 8 | Sidearm, Patrol, melee, throwable |
+| R during play | Reload the equipped weapon. Empty weapons reload automatically. |
+| T then Y | Cycle the highlighted stat, then spend a ticket on a rank |
 | B | Toggle gib collision outlines (off by default) |
 | E | Use the payphone or vending machine, or return to the phone after defeat |
 | Left or right arrow | Fit Overcharge or Quick Cycle when prompted |
 | Esc | Pause or resume |
 | R or Enter while paused | Restart or quit |
+
+### Weapons and hands
+
+Every weapon retains its own ammo and upgrades. Hold fire to repeat at the current recipe cadence. Switching cancels a reload. Each Inspector drops one ticket, usable for either upgrades or repairs. Core bonuses apply across the arsenal and also raise the corresponding Forge stat. Melee uses reach and a timed strike in place of gunfire and ammunition. Throwables follow a gravity arc, burst on contact and can repeat their blast with split upgrades.
+
+The right glove stays on the sampled grip. The left follows the fore-end, pump, magazine or reload point. Travel, landing, cycling and recoil are layered in camera space in `hands.c`. Replace the independent `assets/gloves.glb` to reskin them. Preserve the part names, pivots and metre scale from `art/equipment.py`. Grip, Trigger, Cradle and Sleeve are separate nodes. Load and Flash are effects. The authored gun meshes live in `../weapon-kit/assets`, with sockets and motion tracks in the JSON recipes.
 
 ### Route
 
@@ -56,12 +66,12 @@ To use just the map with a standard RogueShooter build, run the following comman
 
 ### Edit and verify
 
-- `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `make -C second-shift art` to overwrite both generated GLBs. Save hand edits separately.
+- `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `make -C second-shift art` to regenerate the environment, actors, gloves and the sidearm, revolver, melee and throwable libraries. Save hand edits separately.
 - `assets/maps/second-shift.glb` contains the static level. The hidden box helpers are both collision and navigation inputs. The `relay_room` and `relay_kind` properties on empty nodes define encounters. `assets/shift-actors.glb` contains the moving train and the Inspector's coat and boots.
 - `shift.c` connects those assets and the Forge model to the existing Relay controller. `shaders/` contains the sky, painted materials, safety stripes and print finish. The build shares the weapon kit's noise, outline resolve and antialiasing code.
 - `station.c` adds the shootable Burrlings to the playable game and releases debris at the end of the Burst clip. The positions and facing angles are in `roosts`. Keep the two extra trim boxes in `prepare` aligned with the enamel table and turbine wall panel if you edit the level.
 - `fragments.cpp` runs a separate qu3e scene at 120 Hz with the map’s static collision boxes and gravity. The eye uses a sphere. Other pieces use rotating boxes fit to their exported meshes. They collide with scenery immediately and with one another after 0.1 seconds. Spray uses segment queries. The debris cannot move actors, hit moving doors, trigger sensors or block gunfire.
 - `make -C second-shift physics-check` tests the simulation without a window. `make -C second-shift impacts` records a real-time first-person shot and four half-speed close-ups to `examples/burrling-physics.mp4`.
 - `make -C second-shift colliders` records the impact sequence with live physics outlines and renders all nine pieces at the same scale for each variant. The labelled sheets and clip in `examples/` use FFmpeg with drawtext and Ubuntu fonts. Dimensions come from the shapes in the solver.
-- `make -C second-shift check` tests pursuit, vaulting, pounces, Burrling hits, surface contacts, pause and restart, runs two input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `make -C second-shift capture` records a silent 3D camera tour with FFmpeg. Both tasks open a test window.
+- `make -C second-shift check` checks all 6,768 rank combinations and 46 forms, tests pursuit, vaulting, pounces, Burrling hits, surface contacts, pause and restart, runs two input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `make -C second-shift capture` records a silent 3D camera tour with FFmpeg. Both tasks open a test window.
 - `make -C second-shift package` archives the selected build. Use `OUT=build/release SDK=../../Fieldwork/build/release` with a matching release SDK.

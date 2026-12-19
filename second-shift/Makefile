@@ -13,17 +13,19 @@ CPPFLAGS += -DNDEBUG
 endif
 CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
 LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
-COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o pursuit.o collider_overlay.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
+COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o arsenal.o hands.o pursuit.o collider_overlay.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
 SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/colliders.frag.spv $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
-DATA := $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(OUT)/assets/forge.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav
+GUNS := $(addprefix $(OUT)/assets/,forge.glb lever.glb shotgun.glb sidearm.glb revolver.glb melee.glb throwable.glb)
+DATA := $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav
 
 .PHONY: all run art check capture
 all: $(OUT)/second-shift
 run: all
 	cd $(OUT) && DHOP=0 ./second-shift
 art:
+	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/equipment.py
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)"
 check: $(OUT)/check physics-check check-routes
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 ./check
@@ -76,7 +78,7 @@ $(OUT)/shaders/%.spv: $(SDK)/shaders/%.spv
 $(OUT)/assets/%.glb: assets/%.glb
 	@mkdir -p $(@D)
 	cp $< $@
-$(OUT)/assets/forge.glb: $(KIT)/assets/forge.glb
+$(GUNS): $(OUT)/assets/%.glb: $(KIT)/assets/%.glb
 	@mkdir -p $(@D)
 	cp $< $@
 $(OUT)/assets/%: $(ENGINE_DIR)/assets/%
@@ -85,6 +87,7 @@ $(OUT)/assets/%: $(ENGINE_DIR)/assets/%
 -include $(wildcard $(OUT)/*.d $(OUT)/shaders/*.d)
 
 check-routes: $(OUT)/check
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --weapons
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --ai
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --gibs
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --lower
