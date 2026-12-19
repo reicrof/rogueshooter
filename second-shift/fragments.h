@@ -2,6 +2,9 @@
 #include "burrlings/gibs.h"
 #include "fieldwork/debris.h"
 
+// A fast fragment can move several capsule diameters in one spray tick.
+enum { FRAGMENT_SUBSTEPS = 4, FRAGMENT_HZ = FRAGMENT_SUBSTEPS * GIB_HZ };
+
 // Only the nine solid visuals participate. Effects keep their own lifetimes.
 typedef struct
 {

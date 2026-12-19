@@ -6,7 +6,7 @@ typedef struct
 {
    Station station;
    unsigned frame, step, detour;
-   bool gallery, walking, shooting, tour, services, record;
+   bool gallery, walking, shooting, tour, services, record, collider_overlay;
    fw_post_shader_t copy;
    unsigned capture_target;
 } Run;
@@ -100,7 +100,10 @@ static void overlay(fw_game_t *g, const fw_view_t *v, const fw_scene_draw_t *sce
    CHECK(s->copy);
    station_module().overlay(g, v, scene, out);
    unsigned count = out->post.count;
-   CHECK((count == 2 || count == 3) && out->parts.count > 0);
+   // Capsule outlines can span multiple passes. Target parity alone can't
+   // tell us whether the overlay ran.
+   s->collider_overlay = count > 2;
+   CHECK((count == 2 || (s->station.show_colliders && s->collider_overlay)) && out->parts.count > 0);
    if (s->tour)
    {
       out->ui = NULL;
@@ -439,7 +442,7 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
    }
    if (frame == 51)
    {
-      CHECK(!test->station.show_colliders || test->capture_target == 1);
+      CHECK(!test->station.show_colliders || test->collider_overlay);
       CHECK(b->released && burst->tick > 0 && r->hits == i + 1 && r->shots == r->hits);
       CHECK(r->room->living == 2 && test->station.shift.tickets == 0);
       CHECK(!fw_entity_lookup(g->entities, b->id).object);
@@ -521,13 +524,16 @@ static void arrange(fw_game_t *g)
    // rejected request must preserve the previously assembled chain.
    fw_debris_shape_t repeated[65];
    CHECK(fw_debris_shapes(h->physics, effect->id, repeated, 1) >= GIB_COUNT);
+   // One wire record per box, independent of the artist's first helper.
+   repeated[0].shape.type = FW_COLLIDER_BOX;
+   repeated[0].shape.size = fw_vec3(.2f, .2f, .2f);
    for (unsigned i = 1; i < 65; ++i)
       repeated[i] = repeated[0];
    fw_frame_overlay_t probe = {0};
    CHECK(fw_renderer_collider_overlay(g->renderer, g->frame, &view, &probe, repeated, 65));
-   CHECK(probe.post.count == 2);
+   CHECK(probe.post.count == 3);
    CHECK(!fw_renderer_collider_overlay(g->renderer, g->frame, &view, &probe, repeated, FW_DEBRIS_MAX_SHAPES + 1));
-   CHECK(probe.post.count == 2);
+   CHECK(probe.post.count == 3);
 }
 
 static bool start_sheet(fw_game_t *g)
@@ -558,7 +564,7 @@ static void sheet_frame(fw_game_t *g, fw_frame_info_t info)
    Habitat *h = test->station.habitat;
    char path[80];
    snprintf(path, sizeof path, "colliders/sheet%u.png", test->frame);
-   CHECK(test->capture_target == 1 && readback(g->renderer, info, test->capture_target, path));
+   CHECK(test->collider_overlay && readback(g->renderer, info, test->capture_target, path));
    snprintf(path, sizeof path, "colliders/sheet%u.txt", test->frame);
    FILE *f = fopen(path, "w");
    CHECK(f);
@@ -572,10 +578,36 @@ static void sheet_frame(fw_game_t *g, fw_frame_info_t info)
          if (shapes[j].key != i)
             continue;
          const fw_shape_t *c = &shapes[j].shape;
-         bool sphere = c->type == FW_COLLIDER_SPHERE;
-         float d = c->radius * 2;
-         fw_vec3_t size = fw_scale(sphere ? fw_vec3(d, d, d) : c->size, 100);
-         fprintf(f, "%s %s %.1f %.1f %.1f\n", gib_names[i], sphere ? "sphere" : "box", size.x, size.y, size.z);
+         const char *name = "box";
+         fw_vec3_t size;
+         if (c->type == FW_COLLIDER_CONVEX)
+         {
+            name = "hull";
+            const fw_vec3_t *points;
+            unsigned count = fw_hull_vertices(c->convex.hull, &points);
+            CHECK(count);
+            fw_vec3_t lo = points[0], hi = points[0];
+            for (unsigned v = 1; v < count; ++v)
+            {
+               lo = fw_vec3(fminf(lo.x, points[v].x), fminf(lo.y, points[v].y), fminf(lo.z, points[v].z));
+               hi = fw_vec3(fmaxf(hi.x, points[v].x), fmaxf(hi.y, points[v].y), fmaxf(hi.z, points[v].z));
+            }
+            size = fw_scale(fw_sub(hi, lo), c->convex.scale);
+         }
+         else if (c->type == FW_COLLIDER_CAPSULE)
+         {
+            name = "capsule";
+            size = fw_vec3(2 * c->capsule.radius, c->capsule.height, 2 * c->capsule.radius);
+         }
+         else if (c->type == FW_COLLIDER_SPHERE)
+         {
+            name = "sphere";
+            size = fw_vec3(2 * c->radius, 2 * c->radius, 2 * c->radius);
+         }
+         else
+            size = c->size;
+         size = fw_scale(size, 100);
+         fprintf(f, "%s %s %.1f %.1f %.1f\n", gib_names[i], name, size.x, size.y, size.z);
       }
    CHECK(!fclose(f));
    if (++test->frame == BURRLINGS)

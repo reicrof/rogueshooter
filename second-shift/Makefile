@@ -136,14 +136,19 @@ impact-video:
 	mkdir -p examples
 	ffmpeg -loglevel error -y -framerate 60 -i $(OUT)/impacts/%04d.png -vf "setpts='if(lt(N,72),N,72+2*(N-72))',fps=60" -an -c:v libx264 -crf 17 -pix_fmt yuv420p -movflags +faststart examples/burrling-physics.mp4
 
-# A private asset root keeps the ordinary nine-shape kit unchanged.
+# A private asset root keeps the ordinary nine-body kit unchanged.
 .PHONY: compound
 compound: $(OUT)/check $(OUT)/physics-check
 	mkdir -p $(OUT)/compound/colliders
 	cp -r $(OUT)/assets $(OUT)/shaders $(OUT)/compound/
 	blender -b --factory-startup -noaudio burrlings/burrlings.blend -t 4 --python-exit-code 1 -P "$(abspath burrlings/compound.py)" -- "$(abspath $(OUT)/compound)"
 	cp $(OUT)/compound/assets/gibs/Briar.glb $(OUT)/compound/assets/burrlings/gibs/
-	cd $(OUT)/compound && ../physics-check --compound && DHOP=0 SDL_AUDIO_DRIVER=dummy ../check --collider-sheet
+	# Release builds resolve assets relative to the executable.
+	cp $(OUT)/check $(OUT)/compound/
+	cd $(OUT)/compound && ../physics-check --compound && DHOP=0 SDL_AUDIO_DRIVER=dummy ./check --collider-sheet
+	grep -q '^ForeL capsule ' $(OUT)/compound/colliders/sheet0.txt
+	grep -q '^ForeL hull ' $(OUT)/compound/colliders/sheet0.txt
+	test "$$(grep -c '^ForeR box ' $(OUT)/compound/colliders/sheet0.txt)" = 2
 	python3 art/collider_reel.py "$(OUT)/compound" "$(OUT)/compound" --sheets-only
 
 .PHONY: colliders

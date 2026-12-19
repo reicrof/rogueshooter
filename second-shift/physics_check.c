@@ -19,7 +19,7 @@ static fw_map_collider_t box(fw_vec3_t center, fw_vec3_t size, const fw_map_coll
    return (fw_map_collider_t){.center = center, .size = size, .next = next, .axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 }
 
-static void load_rig(GibRig *rig, unsigned index)
+static void load_rig(GibRig *rig, unsigned index, fw_alloc_t *assets)
 {
    const char *names[] = {"Briar", "Ripsaw", "Hoarfrost", "Nightbloom"};
    char path[128];
@@ -28,12 +28,11 @@ static void load_rig(GibRig *rig, unsigned index)
    REQUIRE(file && !fseek(file, 0, SEEK_END));
    long size = ftell(file);
    REQUIRE(size > 0 && !fseek(file, 0, SEEK_SET));
-   fw_alloc_t *scratch = fw_alloc_create("rig", 128u << 20, 0);
-   void *bytes = fw_alloc_push_uninit(scratch, size);
+   void *bytes = fw_alloc_push_uninit(assets, size);
    REQUIRE(fread(bytes, 1, size, file) == (size_t)size && !fclose(file));
    const fw_part_colliders_t *parts, *solids[GIB_COUNT] = {0};
    unsigned n;
-   const char *error = fw_part_decode_colliders(bytes, size, scratch, &parts, &n);
+   const char *error = fw_part_decode_colliders(bytes, size, assets, &parts, &n);
    if (error)
       fprintf(stderr, "%s: %s\n", path, error);
    REQUIRE(!error && n == GIB_MESHES);
@@ -42,7 +41,6 @@ static void load_rig(GibRig *rig, unsigned index)
          if (!strcmp(parts[i].name, gib_names[j]))
             solids[j] = &parts[i];
    REQUIRE(fragments_rig(rig, solids));
-   fw_alloc_release(scratch);
 }
 
 int main(int argc, char **argv)
@@ -50,10 +48,34 @@ int main(int argc, char **argv)
    bool trace = argc > 1 && !strcmp(argv[1], "--trace");
    bool inspect = argc < 3 || strcmp(argv[2], "--no-inspect");
    GibRig rigs[4];
+   // Like the renderer's part library, retain cooked hulls while rigs refer to them.
+   fw_alloc_t *assets = fw_alloc_create("rigs", 128u << 20, 0);
    for (unsigned i = 0; i < 4; ++i)
-      load_rig(&rigs[i], i);
-   if (argc > 1 && !strcmp(argv[1], "--compound"))
+      load_rig(&rigs[i], i, assets);
+   bool compound = argc > 1 && !strcmp(argv[1], "--compound");
+   // The optional Blender comparison replaces Briar's two foreleg rigs.
+   for (unsigned breed = 0; breed < 4; ++breed)
+      for (unsigned j = 0; j < GIB_COUNT; ++j)
+      {
+         bool leg = !strncmp(gib_names[j], "Fore", 4);
+         bool crown = !strncmp(gib_names[j], "Crown", 5);
+         if ((!leg && !crown) || (compound && breed == 0 && leg))
+            continue;
+         const fw_shape_t *pair = rigs[breed].shapes[j];
+         REQUIRE(rigs[breed].count[j] == 2);
+         for (unsigned k = 0; k < 2; ++k)
+            REQUIRE(pair[k].type == FW_COLLIDER_CAPSULE && pair[k].capsule.height > 2 * pair[k].capsule.radius);
+      }
+   if (compound)
+   {
       REQUIRE(rigs[0].count[5] == 2);
+      const fw_shape_t *parts = rigs[0].shapes[5];
+      unsigned hull = parts[0].type == FW_COLLIDER_CONVEX ? 0 : 1;
+      REQUIRE(parts[hull].type == FW_COLLIDER_CONVEX && fw_hull_vertices(parts[hull].convex.hull, NULL) == 12);
+      REQUIRE(parts[1 - hull].type == FW_COLLIDER_CAPSULE && parts[1 - hull].capsule.height > .07f);
+      REQUIRE(rigs[0].count[6] == 2);
+      REQUIRE(rigs[0].shapes[6][0].type == FW_COLLIDER_BOX && rigs[0].shapes[6][1].type == FW_COLLIDER_BOX);
+   }
    fw_vec3_t gravity = {0, -18, 0};
    fw_physics_memory_t before = fw_physics_memory();
    fw_map_collider_t floor = box(fw_vec3(0, -.1f, 0), fw_vec3(10, .2f, 10), NULL);
@@ -87,6 +109,16 @@ int main(int argc, char **argv)
                ++spheres;
                REQUIRE(j == GIB_EYE && fabsf(s->radius - .0555f) < .002f);
             }
+            else if (s->type == FW_COLLIDER_CONVEX)
+            {
+               REQUIRE(fw_hull_vertices(s->convex.hull, NULL) == fw_hull_vertices(local->convex.hull, NULL));
+               REQUIRE(fabsf(s->convex.scale - local->convex.scale) < .00001f);
+            }
+            else if (s->type == FW_COLLIDER_CAPSULE)
+            {
+               REQUIRE(fabsf(s->capsule.radius - local->capsule.radius) < .00001f);
+               REQUIRE(fabsf(s->capsule.height - local->capsule.height) < .00001f);
+            }
             else
             {
                fw_vec3_t diff = fw_sub(s->size, local->size);
@@ -106,6 +138,7 @@ int main(int argc, char **argv)
             fw_debris_sample_t sample = {0};
             bool alive = fw_debris_sample(world, effects[i].id, j, &sample);
             REQUIRE(alive == (tick < g->lifetime * GIB_HZ));
+            REQUIRE(!alive || sample.age == tick * FRAGMENT_SUBSTEPS);
             if (trace && tick <= ceilf(g->lifetime * GIB_HZ))
             {
                fw_part_pose_t p = g->pose;
@@ -114,7 +147,7 @@ int main(int argc, char **argv)
                    i,
                    j,
                    tick,
-                   sample.first_static_contact,
+                   (sample.first_static_contact + FRAGMENT_SUBSTEPS - 1) / FRAGMENT_SUBSTEPS,
                    !alive,
                    p.origin.x,
                    p.origin.y,
@@ -234,6 +267,7 @@ int main(int argc, char **argv)
    REQUIRE(gibs_pose(&effects[1].visual, GIB_COUNT, &pose));
    fw_debris_destroy(world);
    fw_physics_memory_t after = fw_physics_memory();
+   fw_alloc_release(assets);
    REQUIRE(after.allocations - before.allocations == after.frees - before.frees);
    puts("PASS  Free rotation, bounces, slopes, overlapping bursts, settling, expiry and cleanup");
 }

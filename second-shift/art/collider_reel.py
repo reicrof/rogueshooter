@@ -23,19 +23,22 @@ def label(text, x, y, size, color=white, face='Ubuntu-M'):
 def sheet(i, name):
     # 1440 x 1080 orthographic capture, identical scale across all nine parts.
     rows = [row.split() for row in (capture / f'sheet{i}.txt').read_text().splitlines()]
+    parts = list(dict.fromkeys(r[0] for r in rows))
     boxes = sum(r[1]=='box' for r in rows)
-    spheres = len(rows) - boxes
+    spheres = sum(r[1]=='sphere' for r in rows)
+    extra = len(rows) - boxes - spheres
     ops = ['pad=1440:1216:0:136:0x0c202b',
            label(f'SECOND SHIFT   /   BURRLINGS      {i+1:02d}   —   04', 47, 44, 19, silver, 'UbuntuMono-B'),
            label(f'{name}   /   Gib colliders', 44, 104, 46),
-           label(f'{boxes} BOXES', 982, 59, 23, mint, 'UbuntuMono-B'),
-           label(f'{spheres} SPHERE' + ('S' if spheres!=1 else ''), 1142, 59, 23, gold, 'UbuntuMono-B'),
+           label(f'{len(rows)} SHAPES' if extra else f'{boxes} BOXES', 982, 59, 23, mint, 'UbuntuMono-B'),
+           label(f'{len(parts)} BODIES' if extra else f'{spheres} SPHERE' + ('S' if spheres!=1 else ''),
+                 1142, 59, 23, gold, 'UbuntuMono-B'),
            label('Local X × Y × Z   /   centimetres', 1000, 98, 21, silver, 'Ubuntu-R')]
     for x in [480, 960]:
         ops.append(f'drawbox=x={x}:y=157:w=1:h=1038:c=0x84b3c5@0.38:t=fill')
     for y in [496, 856]:
         ops.append(f'drawbox=x=26:y={y}:w=1388:h=1:c=0x84b3c5@0.38:t=fill')
-    for j, part in enumerate(dict.fromkeys(r[0] for r in rows)):
+    for j, part in enumerate(parts):
         children = [r[1:] for r in rows if r[0]==part]
         cx = f'{240+480*(j%3)}-tw/2'
         baseline = 136+360*(j//3)+296
@@ -43,6 +46,8 @@ def sheet(i, name):
         for k, (shape,x,y,z) in enumerate(children):
             ball = shape == 'sphere'
             dims = f'Ø {x}' if ball else f'{x} × {y} × {z}'
+            if shape in ('hull', 'capsule'):
+                dims = f'{shape.upper()}  {dims}'
             if len(children) <= 2:
                 ops.append(label(dims, cx, baseline+31+23*k, 21, gold if ball else mint, 'UbuntuMono-R'))
             else:
@@ -54,14 +59,14 @@ def sheet(i, name):
 
 
 def video():
-    ops = ['drawbox=x=23:y=22:w=366:h=51:c=0x0c202b@0.90:t=fill',
-           label('BOX', 43, 55, 20, mint, 'UbuntuMono-B'),
-           label('SPHERE', 100, 55, 20, gold, 'UbuntuMono-B')]
+    ops = ['drawbox=x=23:y=22:w=490:h=51:c=0x0c202b@0.90:t=fill',
+           label('CAPSULE + BOX', 43, 55, 20, mint, 'UbuntuMono-B'),
+           label('SPHERE', 214, 55, 20, gold, 'UbuntuMono-B')]
     for i, text in enumerate(['First person'] + breeds):
         start = 0 if i == 0 else 72 + 105*(i-1)
         end = 71 if i == 0 else start + 104
         title = text if i == 0 else f'{text}   /   0.5×'
-        ops.append(label(title, 194, 55, 20) + f":enable='between(n,{start},{end})'")
+        ops.append(label(title, 307, 55, 20) + f":enable='between(n,{start},{end})'")
     ops.extend(["setpts='if(lt(N,72),N,72+2*(N-72))'", 'fps=60'])
     assert (capture / '0491.png').exists()
     run(['ffmpeg', '-v', 'error', '-y', '-framerate', '60', '-i', capture / '%04d.png',

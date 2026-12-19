@@ -76,14 +76,21 @@ Open `burrlings.blend` in Blender 4.0. Select a rig in the Outliner and choose a
 
 ## Compound colliders
 
-Run `make -C second-shift compound` from the RogueShooter root. The generated `build/compound/compound.blend` is a copy. Edit the two wire meshes in the `Colliders.Briar.ForeL` collection. The local origin is the centre of the foreleg at Burst frame 4. Rotation, scale and position use Blender axes in metres. Keep helpers unparented and apply modifiers. Name each helper `COL_BOX_name` or `COL_SPHERE_name`. For a sphere use uniform scale. Add more collections as `Colliders.Breed.Part`.
+The four shipped gib GLBs include eight capsule helpers each. At frame 4 of Burst, `fracture.py` follows the hip, knee and toe for each foreleg. It fits the crown stem and fork to each variant’s posed tips. Each pair tumbles as one rigid piece. This leaves nine bodies in all, with thirteen collision shapes. The helpers live in the exported GLBs. The game reads them during asset loading.
 
-The exporter copies these meshes under the temporary recentered part. Only the copies are deleted. Remove all helpers for a part to restore its automatic fit. The study and portable bake skip helpers and retain the shell cut-face validation.
+An authored collection replaces the generated pair for that part. Run `make -C second-shift compound` from the RogueShooter root. The generated `build/compound/compound.blend` is a copy. Edit the capsule and hull in `Colliders.Briar.ForeL` or the two boxes in `Colliders.Briar.ForeR`. Each collection defines one body. The local origin is the centre of the foreleg at Burst frame 4. Rotation, scale and position use Blender axes in metres. Keep helpers unparented and apply modifiers. Add more collections as `Colliders.Breed.Part`. Give each helper a unique suffix.
+
+- `COL_BOX_name` uses local bounds.
+- `COL_SPHERE_name` requires equal diameters and uniform scale.
+- `COL_CAPSULE_name` runs along local Blender Z (exported glTF Y). Match the X and Y diameters. Total height includes the caps.
+- `COL_CONVEX_name` cooks a convex hull. Keep the helper within 256 exported positions and 24 hull vertices. Use multiple children for a concave shape.
+
+The exporter copies these meshes under the temporary recentered part. Only the copies are deleted. Delete the collection to restore its default fit. The study and portable bake skip helpers and retain the shell cut-face validation.
 
 To try an edit without overwriting the source GLBs, save the companion and run the following from `second-shift/`. Running the compound target again recreates the example, so save your own copy separately.
 
 ```sh
 blender -b build/compound/compound.blend --python-exit-code 1 -P "$PWD/burrlings/export.py" -- "$PWD/build/compound/assets/burrlings"
-(cd build/compound && ../check --collider-sheet)
+(cd build/compound && ./check --collider-sheet)
 python3 art/collider_reel.py build/compound build/compound --sheets-only
 ```

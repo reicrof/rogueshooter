@@ -27,8 +27,8 @@ fw_debris_t *fragments_create(const struct fw_map_collider_t *map, fw_vec3_t gra
 {
    fw_debris_t *scene = fw_debris_create((fw_debris_config_t){
        .gravity = gravity,
-       .hz = GIB_HZ,
-       .iterations = 10,
+       .hz = FRAGMENT_HZ,
+       .iterations = 5,
        .units_per_meter = 16,
        .max_bursts = slots,
        .max_bodies = slots * GIB_COUNT,
@@ -59,6 +59,13 @@ bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *
          s->center = fw_scale(s->center, g->size);
          if (s->type == FW_COLLIDER_SPHERE)
             s->radius *= g->size;
+         else if (s->type == FW_COLLIDER_CAPSULE)
+         {
+            s->capsule.radius *= g->size;
+            s->capsule.height *= g->size;
+         }
+         else if (s->type == FW_COLLIDER_CONVEX)
+            s->convex.scale = (s->convex.scale ? s->convex.scale : 1) * g->size;
          else
             s->size = fw_scale(s->size, g->size);
       }
@@ -74,9 +81,9 @@ bool fragments_release(fw_debris_t *scene, FragmentBurst *effect, const GibRig *
           .angular_damping = .68f,
           .restitution = i == GIB_EYE ? .55f : .32f,
           .friction = i == GIB_EYE ? .36f : .75f,
-          .lifetime = (unsigned)ceilf(g->lifetime * GIB_HZ)};
+          .lifetime = FRAGMENT_SUBSTEPS * (unsigned)ceilf(g->lifetime * GIB_HZ)};
    }
-   if (fw_debris_spawn(scene, bodies, GIB_COUNT, GIB_HZ / 10, &effect->id) == FW_DEBRIS_OK)
+   if (fw_debris_spawn(scene, bodies, GIB_COUNT, FRAGMENT_HZ / 10, &effect->id) == FW_DEBRIS_OK)
       return true;
    // Capacity should only affect the solids. Preserve the spray and gameplay.
    for (unsigned i = 0; i < GIB_COUNT; ++i)
@@ -96,7 +103,8 @@ static bool sweep(void *scene, fw_vec3_t from, fw_vec3_t to, fw_vec3_t *point, f
 
 void fragments_step(fw_debris_t *scene, fw_vec3_t gravity, FragmentBurst *effects, unsigned count)
 {
-   fw_debris_step(scene);
+   for (unsigned step = 0; step < FRAGMENT_SUBSTEPS; ++step)
+      fw_debris_step(scene);
    for (unsigned i = 0; i < count; ++i)
    {
       FragmentBurst *effect = &effects[i];

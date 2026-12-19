@@ -4,6 +4,7 @@ from mathutils import Vector
 from mathutils.geometry import delaunay_2d_cdt
 from math import sin,cos,tau
 import bpy
+import bmesh
 
 
 def group(bone):
@@ -123,18 +124,60 @@ def liquid(pieces):
         stain(*pt,7)
 
 
-def collision_children(breed, part):
+def capsule(part, label, start, end, radius):
+    """The endpoints are cap centers in the posed rig's metre space."""
+    axis = end - start
+    mesh = bpy.data.meshes.new(label)
+    bm = bmesh.new()
+    # Odd ring count leaves a pair of rings either side of the equator.
+    bmesh.ops.create_uvsphere(bm, u_segments=8, v_segments=7, radius=radius)
+    for v in bm.verts:
+        v.co.z += (.5 if v.co.z > 0 else -.5) * axis.length
+    bm.to_mesh(mesh)
+    bm.free()
+    child = bpy.data.objects.new(f'COL_CAPSULE_{part.name}_{label}', mesh)
+    bpy.context.collection.objects.link(child)
+    child.parent = part
+    child.location = (start + end) * .5 - part.location
+    child.rotation_euler = axis.to_track_quat('Z', 'Y').to_euler()
+    child.select_set(True)
+    return child
+
+
+def limb_capsules(rig, part, coords):
+    """Follow the frame-4 joints and the actual tips of each breed's mesh."""
+    bones = rig.pose.bones
+    name = part.name
+    if name.startswith('Fore'):
+        hip = bones[name+'Hip'].head
+        knee = bones[name+'Knee'].head
+        toe = bones[name+'Toe'].head
+        tip = max(coords, key=lambda p: (p-knee).dot(toe-knee))
+        yield capsule(part, 'Upper', hip, knee, .011)
+        yield capsule(part, 'Lower', knee, tip.lerp(knee, .06), .009)
+    elif name.startswith('Crown'):
+        root = bones[name].head
+        fork = bones['Bud'+name[-1]].head
+        tip = max(coords, key=lambda p: (p-root).length_squared)
+        # The second prong is the tip furthest off the main spine.
+        branch = max(coords, key=lambda p: (p-root).cross(tip-root).length_squared)
+        yield capsule(part, 'Stem', root, tip.lerp(root, .10), .017)
+        yield capsule(part, 'Fork', fork, branch.lerp(fork, .13), .011)
+
+
+def collision_children(source, part, coords):
     """Author helpers relative to the recentered part, in Blender axes."""
-    collection=bpy.data.collections.get(f'Colliders.{breed}.{part.name}')
+    collection=bpy.data.collections.get(f'Colliders.{source.name}.{part.name}')
     if not collection:
+        yield from limb_capsules(source.parent, part, coords)
         return
     if part.name in EFFECTS:
         raise ValueError(f'{collection.name}: effects have no rigid bodies')
     for original in sorted(collection.objects, key=lambda obj:obj.name):
         if (original.type!='MESH' or original.parent or original.modifiers
                 or original.constraints or original.data.shape_keys
-                or not original.name.startswith(('COL_BOX_', 'COL_SPHERE_'))):
-            raise ValueError(f'{collection.name}/{original.name}: expected an unparented static COL_BOX_ or COL_SPHERE_ mesh')
+                or not original.name.startswith(('COL_BOX_', 'COL_SPHERE_', 'COL_CAPSULE_', 'COL_CONVEX_'))):
+            raise ValueError(f'{collection.name}/{original.name}: expected an unparented static COL_BOX_, COL_SPHERE_, COL_CAPSULE_ or COL_CONVEX_ mesh')
         child=bpy.data.objects.new(original.name, original.data.copy())
         bpy.context.collection.objects.link(child)
         child.parent=part
@@ -210,7 +253,7 @@ def fracture(folder,source):
         if name in EFFECTS:obj.scale=(.000001,)*3
         objects.append(obj)
         obj.select_set(True)
-        objects.extend(collision_children(source.name, obj))
+        objects.extend(collision_children(source, obj, coords))
     bpy.context.view_layer.objects.active=objects[0]
     dest=folder/'gibs'
     dest.mkdir(exist_ok=True, parents=True)
