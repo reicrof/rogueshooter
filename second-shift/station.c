@@ -30,6 +30,15 @@ static bool populate(Habitat *h, RelayEncounter *e)
    {
       Burrling *b = &h->animals[i];
       *b = (Burrling){.breed = roosts[i].breed, .feet = roosts[i].feet, .yaw = roosts[i].yaw};
+      b->previous = b->feet;
+      b->ready = 72 + i * 5;
+      b->room = e->level.start;
+      if (i == 3)
+         b->room = e->level.exit;
+      if (i == 2)
+         for (unsigned j = 0; j < e->level.room_count; j++)
+            if (!strcmp(e->level.rooms[j].name, "Turbine Hall"))
+               b->room = &e->level.rooms[j];
       b->id = fw_entity_register_in(e->entities, e->run.group, b, EYE_CREATURE);
       if (!b->id.value)
          return false;
@@ -86,9 +95,12 @@ static bool start(fw_game_t *g)
       s->model[i] = fw_renderer_load_model(g->renderer, path);
       if (!s->model[i])
          return false;
-      s->watch[i] = fw_model_clip(s->model[i], "Watch");
+      static const char *const clips[BEHAVIORS] = {"Watch", "Sprint", "Glare", "Pounce", "Pounce", "Snap"};
+      for (unsigned j = 0; j < BEHAVIORS; j++)
+         if (!(s->motion[i][j] = fw_model_clip(s->model[i], clips[j])))
+            return false;
       s->burst[i] = fw_model_clip(s->model[i], "Burst");
-      if (!s->watch[i] || !s->burst[i])
+      if (!s->burst[i])
          return false;
       snprintf(path, sizeof path, "assets/burrlings/gibs/%s.glb", breeds[i]);
       const fw_part_library_t *lib = fw_renderer_load_parts(g->renderer, path);
@@ -173,6 +185,7 @@ static void update(fw_game_t *g, bool paused)
          fragments_release(h->physics, &b->burst, b->yaw);
       }
    }
+   pursuit_step(g);
 }
 
 static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
@@ -197,7 +210,8 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    for (unsigned i = 0; i < ROOSTS; i++)
    {
       const Burrling *b = &s->habitat->animals[i];
-      fw_vec3_t offset = fw_sub(ctx->view->camera.eye, b->feet);
+      fw_vec3_t feet = b->struck ? b->feet : fw_lerp(b->previous, b->feet, ctx->alpha);
+      fw_vec3_t offset = fw_sub(ctx->view->camera.eye, feet);
       bool nearby = fw_dot(offset, offset) < 36.f;
       if (b->released)
       {
@@ -231,16 +245,33 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       if (nearby && scene->light_count < FW_MAX_VISIBLE_LIGHTS)
          lights[scene->light_count++] = (fw_light_t){
              .type = FW_LIGHT_POINT,
-             .position = fw_add(b->feet, fw_vec3(0, .045f * scale, 0)),
+             .position = fw_add(feet, fw_vec3(0, .045f * scale, 0)),
              .color = {.001f, .001f, .001f},
              .intensity = 1,
              .radius = .32f * scale};
       fw_animation_player_t player;
-      fw_animation_play(&player, b->struck ? s->burst[b->breed] : s->watch[b->breed], 1, !b->struck);
-      float t = (tick - b->struck + ctx->alpha) * FW_TICK_DT;
+      const fw_animation_clip_t *clip = b->struck ? s->burst[b->breed] : s->motion[b->breed][b->behavior];
+      fw_animation_play(&player, clip, 1, !b->struck && b->behavior <= CHASING);
+      float t = (tick - (b->struck ? b->struck : b->since) + ctx->alpha) * FW_TICK_DT;
+      if (!b->struck)
+      {
+         if (b->behavior == WATCHING)
+            t += i * .37f;
+         if (b->behavior == CHASING)
+            t *= 1.75f;
+         if (b->behavior == WINDUP)
+            t *= 2.8f;
+         if (b->behavior == LEAP || b->behavior == VAULT)
+            t += .36f;
+         if (b->behavior == RECOVER)
+            t *= .88f;
+      }
       fw_model_instance_t *pose = fw_alloc_push_struct(ctx->frame, fw_model_instance_t);
-      *pose = fw_animation_pose(&player, t + (b->struck ? 0 : i * .37f), b->feet, b->yaw, scale);
-      models[scene->model_batch_count++] = (fw_model_batch_t){.model = s->model[b->breed], .instances = pose, .count = 1};
+      *pose = fw_animation_pose(&player, t, feet, b->yaw, scale);
+      if (b->behavior == WINDUP)
+         pose->highlight = -fminf(1, t * 2.5f);
+      models[scene->model_batch_count++] =
+          (fw_model_batch_t){.model = s->model[b->breed], .instances = pose, .count = 1};
       if (b->struck)
       {
          pose->highlight = .81f * fminf(1, t / s->burst[b->breed]->duration);
@@ -248,7 +279,9 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       }
       fw_instance_t *box = fw_alloc_push_struct(ctx->frame, fw_instance_t);
       *box = (fw_instance_t){
-          .center = fw_add(b->feet, fw_vec3(0, .115f * scale, 0)), .size = fw_scale(fw_vec3(.32f,.23f,.29f), scale), .yaw = b->yaw};
+          .center = fw_add(feet, fw_vec3(0, .115f * scale, 0)),
+          .size = fw_scale(fw_vec3(.32f, .23f, .29f), scale),
+          .yaw = b->yaw};
       fw_rigid_batch_t *pick = &rigid[scene->rigid_count++];
       *pick = fw_rigid_boxes(box, 1);
       pick->flags = FW_RIGID_PICK;

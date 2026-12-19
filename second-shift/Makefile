@@ -13,7 +13,7 @@ CPPFLAGS += -DNDEBUG
 endif
 CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
 LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
-COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o collider_overlay.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
+COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o pursuit.o collider_overlay.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
 SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/colliders.frag.spv $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
@@ -85,6 +85,7 @@ $(OUT)/assets/%: $(ENGINE_DIR)/assets/%
 -include $(wildcard $(OUT)/*.d $(OUT)/shaders/*.d)
 
 check-routes: $(OUT)/check
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --ai
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --gibs
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --lower
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --upper

@@ -4,10 +4,27 @@
 
 enum
 {
-   BURRLINGS = 4, ROOSTS = 6
+   BURRLINGS = 4,
+   ROOSTS = 6
 };
+typedef enum
+{
+   WATCHING,
+   CHASING,
+   WINDUP,
+   VAULT,
+   LEAP,
+   RECOVER,
+   BEHAVIORS
+} Behavior;
+void pursuit_step(fw_game_t *game);
 typedef struct
 {
+   Behavior behavior;
+   const RelayRoom *room;
+   fw_vec3_t previous, velocity;
+   uint64_t since, ready;
+   bool bit;
    fw_entity_id_t id;
    unsigned breed;
    fw_vec3_t feet, impact;
@@ -28,10 +45,10 @@ typedef struct
    Shift shift;
    Habitat *habitat;
    fw_vec3_t aim;
-   bool show_colliders;
+   bool show_colliders, pacified;
    fw_post_shader_t collider_shader;
    const fw_animated_model_t *model[BURRLINGS];
-   const fw_animation_clip_t *watch[BURRLINGS], *burst[BURRLINGS];
+   const fw_animation_clip_t *motion[BURRLINGS][BEHAVIORS], *burst[BURRLINGS];
    const fw_part_t *parts[BURRLINGS][GIB_MESHES];
 } Station;
 

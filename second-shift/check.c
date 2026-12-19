@@ -449,6 +449,7 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
       station_module().event(g, &(fw_game_event_t){.type = FW_GAME_KEY_DOWN, .action = RESTART});
       CHECK(!b->struck && !b->released && b->burst.tick == 0 && !r->shots);
       test->tour = true;
+      test->station.pacified = true;
    }
    if (++test->frame == OPENING + BURRLINGS * CLOSEUP)
    {
@@ -545,6 +546,44 @@ static bool services(fw_game_t *g)
    ((Run *)g->state)->services = true;
    return station_module().init(g);
 }
+static void hunt(fw_game_t *g, fw_frame_info_t info)
+{
+   (void)info;
+   Run *test = g->state;
+   Station *s = &test->station;
+   RelayRun *r = &s->shift.relay.encounter->run;
+   Burrling *pack = s->habitat->animals;
+   if (pack[0].feet.z > 6.4f && pack[0].behavior == CHASING)
+      test->step |= 1;
+   if (pack[4].behavior == VAULT && pack[4].feet.y > .36f)
+      test->step |= 2;
+   if (pack[4].feet.z > 4.8f && pack[4].feet.y < .08f)
+      test->step |= 4;
+   if (pack[0].behavior == LEAP && pack[0].bit)
+      test->step |= 8;
+   if (++test->frame % 60 == 0)
+      printf(
+          "tick %u, checks %u, HP %d, trunk %.2f %.2f %.2f state %d\n",
+          test->frame,
+          test->step,
+          r->health,
+          pack[4].feet.x,
+          pack[4].feet.y,
+          pack[4].feet.z,
+          pack[4].behavior);
+   if (test->frame == 220)
+   {
+      CHECK(test->step == 15 && r->health >= 70 && r->health <= 90);
+      station_module().event(g, &(fw_game_event_t){.type = FW_GAME_KEY_DOWN, .action = PAUSE});
+      fw_vec3_t at = pack[0].feet;
+      station_module().fixed_update(g, fw_game_paused(g));
+      CHECK(pack[0].feet.z == at.z);
+      station_module().event(g, &(fw_game_event_t){.type = FW_GAME_KEY_DOWN, .action = RESTART});
+      CHECK(pack[0].behavior == WATCHING && r->health == 100 && pack[0].feet.z == 6.18f);
+      puts("PASS  Pursuit, trunk clearance, pounce, damage cooldown, pause and restart");
+      fw_game_exit(g, 0);
+   }
+}
 int main(int argc, char **argv)
 {
    RelayOptions options = {.seed = 1219, .map_path = SHIFT_MAP};
@@ -596,7 +635,7 @@ int main(int argc, char **argv)
       cfg.height = 288;
       m = stock ? relay_module : station_module();
       m.state_size = sizeof(Run);
-      m.presented = drive;
+      m.presented = !strcmp(argv[1], "--ai") ? hunt : drive;
       if (!strcmp(argv[1], "--upper"))
          m.init = upper;
       if (!strcmp(argv[1], "--services"))
