@@ -302,7 +302,7 @@ static void drive(fw_game_t *g, fw_frame_info_t info)
       fw_vec3_t pos;
       if (i >= enc->level.warden_count)
       {
-         Burrling *b = &test->station.habitat->animals[i - enc->level.warden_count];
+         Minion *b = &test->station.habitat->animals[i - enc->level.warden_count];
          if (b->struck || b->released || b->room != r->room || b->behavior == WATCHING)
             continue;
          id = b->id;
@@ -404,7 +404,7 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
    bool opening = test->frame < OPENING;
    unsigned i = opening ? 0 : (test->frame - OPENING) / CLOSEUP;
    unsigned frame = opening ? test->frame : (test->frame - OPENING) % CLOSEUP;
-   Burrling *b = &test->station.habitat->animals[i];
+   Minion *b = &test->station.habitat->animals[i];
    GibBurst *burst = &test->station.habitat->effects[i].visual;
    if (test->record)
    {
@@ -480,7 +480,7 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
       // Simulate the restore hook while a burst is active. The host cache
       // must be rebuilt even if the previous address is no longer valid.
       CHECK(fw_debris_stats(h->physics).bodies);
-      Burrling *actors = h->animals;
+      Minion *actors = h->animals;
       h->animals = NULL;
       station_module().checkpoint_restored(g, test->station.shift.relay.encounter);
       CHECK(h->animals == actors && actors[i].released && !h->effects[i].active);
@@ -695,7 +695,7 @@ static void showcase(fw_game_t *g, fw_frame_info_t info)
    float pitch = -.075f, yaw = 0;
    if (target >= 0)
    {
-      Burrling *b = s->habitat->animals + target;
+      Minion *b = s->habitat->animals + target;
       if (b->struck)
          return;
       fw_vec3_t d = fw_sub(fw_add(b->feet, fw_vec3(0, .23f, 0)), relay_camera(g, 1).eye);
@@ -708,6 +708,154 @@ static void showcase(fw_game_t *g, fw_frame_info_t info)
    ev.motion.xrel = remainderf(yaw - r->yaw, 6.283185f) * .17f / .0023f;
    ev.motion.yrel = (r->pitch - pitch) * .17f / .0023f;
    SDL_PushEvent(&ev);
+}
+
+// Orbit the real platform spawn, shoot it and inspect the debris.
+// Then enter the shed through F1 and let a live Ragwing make one complete pass.
+static fw_camera_t flight_camera(const fw_game_t *g, float alpha)
+{
+   const Run *test = g->state;
+   if (test->frame >= 210)
+      return relay_camera(g, alpha);
+   const Minion *m = test->station.habitat->animals + 6;
+   float u = fminf(1, test->frame / 100.f);
+   float back = fminf(1, fmaxf(0, ((float)test->frame - 96) / 44));
+   back *= back * (3 - 2 * back);
+   float angle = -.75f + .83f * u * (2 - u);
+   float radius = 1.67f - .43f * u + back * 2.72f;
+   fw_vec3_t eye = fw_add(m->feet, fw_vec3(radius * sinf(angle), .46f - .31f * u - .31f * back, radius * cosf(angle)));
+   fw_vec3_t d = fw_sub(fw_add(m->feet, fw_vec3(0, .233f - .99f * back, 0)), eye);
+   return (fw_camera_t){
+       .eye = eye, .yaw = atan2f(d.x, -d.z), .pitch = atan2f(d.y, hypotf(d.x, d.z)), .vertical_fov = .759f};
+}
+
+static bool flight_start(fw_game_t *g)
+{
+   Run *test = g->state;
+   test->tour = true;
+   test->station.pacified = true;
+   return station_module().init(g);
+}
+
+static bool flight_record(fw_game_t *g)
+{
+   ((Run *)g->state)->record = true;
+   return flight_start(g);
+}
+
+static void flight_check(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Station *s = &test->station;
+   RelayRun *r = &s->shift.relay.encounter->run;
+   unsigned frame = test->frame++;
+   Minion *pack = s->habitat->animals, *b = pack + (frame < 210 ? 6 : 0);
+   if (test->record && (frame < 208 || (frame >= 220 && frame <= 433) || (frame >= 438 && frame < 634)))
+   {
+      char path[80];
+      snprintf(path, sizeof path, "flight/%04u.png", frame < 208 ? frame : frame < 434 ? frame - 12 : frame - 16);
+      CHECK(readback(g->renderer, info, test->capture_target, path));
+   }
+   if (frame == 94)
+   {
+      CHECK(b->breed == RAGWING && relay_sample_target(g, 1).value == b->id.value);
+      shoot_once();
+   }
+   if (frame == 101)
+      CHECK(b->struck && !b->released);
+   if (frame == 110)
+   {
+      const FragmentBurst *burst = s->habitat->effects + 6;
+      CHECK(r->hits == 1 && b->released && burst->active && burst->id.value);
+      fw_debris_stats_t stats = fw_debris_stats(s->habitat->physics);
+      unsigned shapes = 0;
+      const GibRig *rig = &s->rigs[RAGWING];
+      for (unsigned i = 0; i < GIB_COUNT; i++)
+      {
+         shapes += rig->count[i];
+         CHECK(rig->count[i] && rig->shapes[i][0].type == (i == GIB_EYE ? FW_COLLIDER_SPHERE : FW_COLLIDER_CAPSULE));
+      }
+      CHECK(stats.bodies == GIB_COUNT && stats.shapes == shapes && shapes > GIB_COUNT);
+      if (!test->record)
+         press(SDL_SCANCODE_B);
+   }
+   if (frame == 120 && !test->record)
+   {
+      CHECK(s->show_colliders && test->collider_overlay);
+      press(SDL_SCANCODE_B);
+   }
+   if (frame == 180)
+   {
+      const GibBurst *burst = &s->habitat->effects[6].visual;
+      unsigned stains = 0;
+      for (unsigned j = GIB_COUNT; j < GIB_PIECES; j++)
+         stains += burst->pieces[j].mesh == GIB_STAIN;
+      CHECK(stains && burst->pieces[GIB_EYE].pose.origin.y < .6f);
+   }
+   if (frame == 208)
+   {
+      test->tour = false;
+      press(SDL_SCANCODE_F1);
+   }
+   if (frame == 212)
+   {
+      CHECK(s->lab.active && pack[4].breed == RAGWING && !pack[4].released);
+      press(SDL_SCANCODE_LEFT);
+      press(SDL_SCANCODE_LEFT);
+      press(SDL_SCANCODE_RETURN);
+   }
+   if (frame == 218)
+   {
+      CHECK(!b->released && b->breed == RAGWING && pack[1].released);
+      press(SDL_SCANCODE_UP);
+      press(SDL_SCANCODE_RIGHT);
+      press(SDL_SCANCODE_RETURN);
+   }
+   if (frame >= 220 && frame < 375 && !b->struck)
+   {
+      fw_vec3_t d = fw_sub(fw_add(b->feet, fw_vec3(0, .22f, 0)), relay_camera(g, 1).eye);
+      r->yaw += .21f * remainderf(atan2f(d.x, -d.z) - r->yaw, 6.2831853f);
+      r->pitch += .21f * (atan2f(d.y, hypotf(d.x, d.z)) - r->pitch);
+      if (b->behavior == WINDUP)
+         test->step |= 1;
+      if (b->behavior == LEAP)
+         test->step |= 2;
+      if (b->behavior == RECOVER && r->health == 86)
+         test->step |= 4;
+      if (frame >= 350 && relay_sample_target(g, 1).value == b->id.value)
+         shoot_once();
+   }
+   if (frame == 389)
+   {
+      CHECK(test->step == 7 && r->health == 86 && b->released && r->hits == 1);
+      CHECK(s->habitat->effects[0].id.value);
+   }
+   if (frame == 434)
+   {
+      press(SDL_SCANCODE_DOWN);
+      press(SDL_SCANCODE_RIGHT);
+      press(SDL_SCANCODE_RETURN);
+   }
+   if (frame >= 438 && frame < 634)
+   {
+      unsigned threats = 0;
+      for (unsigned i = 0; i < 3; i++)
+      {
+         CHECK(pack[i].breed == RAGWING && !pack[i].released);
+         threats += pack[i].behavior == WINDUP || pack[i].behavior == LEAP;
+      }
+      CHECK(threats <= 1);
+      if (threats)
+         test->step |= 8;
+   }
+   if (frame == 634)
+      press(SDL_SCANCODE_F1);
+   if (frame == 638)
+   {
+      CHECK(test->step == 15 && !s->lab.active && pack[6].released && r->health == 100 && r->hits == 1);
+      puts("PASS  Ragwing targeting, articulated burst, colliders, spray, dive, staggered flight and F1 return");
+      fw_game_exit(g, 0);
+   }
 }
 
 static void shed_check(fw_game_t *g, fw_frame_info_t info)
@@ -970,7 +1118,7 @@ static void hunt(fw_game_t *g, fw_frame_info_t info)
    Run *test = g->state;
    Station *s = &test->station;
    RelayRun *r = &s->shift.relay.encounter->run;
-   Burrling *pack = s->habitat->animals;
+   Minion *pack = s->habitat->animals;
    if (pack[0].feet.z > 6.4f && pack[0].behavior == CHASING)
       test->step |= 1;
    if (pack[4].behavior == VAULT && pack[4].feet.y > .36f)
@@ -1046,6 +1194,14 @@ int main(int argc, char **argv)
       }
       m.camera = impact_camera;
       m.presented = impact_frame;
+   }
+   else if (argc > 1 && (!strcmp(argv[1], "--flight") || !strcmp(argv[1], "--ragwing")))
+   {
+      cfg.width = !strcmp(argv[1], "--flight") ? 1120 : 512;
+      cfg.height = !strcmp(argv[1], "--flight") ? 630 : 288;
+      m.init = !strcmp(argv[1], "--flight") ? flight_record : flight_start;
+      m.camera = flight_camera;
+      m.presented = flight_check;
    }
    else if (argc > 1 && !strcmp(argv[1], "--showcase"))
    {

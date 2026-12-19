@@ -4,9 +4,12 @@
 
 enum
 {
-   EYE_CREATURE = 200,
+   STATION_MINION = 200,
    BURRLINGS = 4,
-   ROOSTS = 6
+   RAGWING = BURRLINGS,
+   MINION_TYPES,
+   ROOSTS = 9,
+   WING_BURST_TICKS = 10
 };
 typedef enum
 {
@@ -21,6 +24,11 @@ typedef enum
 void pursuit_step(fw_game_t *game);
 typedef struct
 {
+   float lock, bank, dive;
+} WingMotion;
+
+typedef struct
+{
    Behavior behavior, from_behavior;
    const RelayRoom *room;
    fw_vec3_t previous, velocity;
@@ -31,15 +39,16 @@ typedef struct
    fw_vec3_t feet, impact;
    float yaw, previous_yaw;
    float stride, previous_stride, flight, previous_flight;
+   WingMotion wing, previous_wing;
    uint64_t struck;
    bool released;
-} Burrling;
+} Minion;
 
 typedef struct
 {
    fw_debris_t *physics;
    FragmentBurst effects[ROOSTS];
-   Burrling *animals;
+   Minion *animals;
    fw_world_ref_t animal_records;
 } Habitat;
 
@@ -61,7 +70,7 @@ typedef struct
       fw_vec3_t at, velocity;
       uint64_t flash;
    } guards[RELAY_ENTITY_CAPACITY];
-   Burrling pack[ROOSTS];
+   Minion pack[ROOSTS];
 } ReturnPoint;
 
 typedef struct
@@ -87,10 +96,23 @@ typedef struct
    Habitat *habitat;
    Arsenal arsenal;
    bool show_colliders, pacified;
-   GibRig rigs[BURRLINGS];
+   GibRig rigs[MINION_TYPES];
    const fw_animated_model_t *model[BURRLINGS];
    const fw_animation_clip_t *motion[BURRLINGS][BEHAVIORS], *burst[BURRLINGS];
-   const fw_part_t *parts[BURRLINGS][GIB_MESHES];
+   const fw_part_t *parts[MINION_TYPES][GIB_MESHES];
 } Station;
 
 fw_game_module_t station_module(void);
+
+void ragwing_step(Station *s, Minion *b, fw_vec3_t player, unsigned index);
+void ragwing_pose(
+    const Station *s,
+    const Minion *b,
+    unsigned index,
+    uint64_t tick,
+    float alpha,
+    fw_vec3_t feet,
+    float yaw,
+    float scale,
+    fw_part_pose_t out[GIB_COUNT]);
+void minion_bite(RelayRun *r, int damage);

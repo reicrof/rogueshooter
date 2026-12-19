@@ -10,13 +10,17 @@ static const struct
    unsigned breed;
    fw_vec3_t feet;
    float yaw;
+   const char *room;
 } roosts[ROOSTS] = {
-    {0, {-.43f, 0, 6.18f}, .14f},
-    {1, {-6.05f, .8575f, -13.81f}, 1.02f},
-    {2, {-11.28f, 0, -24.94f}, 1.09f},
-    {3, {.31f, 0, -53.8f}, -.1f},
-    {2, {-1.19f, 0, 3.20f}, .21f},
-    {1, {.83f, 0, 2.62f}, -.16f},
+    {0, {-.43f, 0, 6.18f}, .14f, NULL},
+    {1, {-6.05f, .8575f, -13.81f}, 1.02f, NULL},
+    {2, {-11.28f, 0, -24.94f}, 1.09f, "Turbine Hall"},
+    {3, {.31f, 0, -53.8f}, -.1f, "Freight Quay"},
+    {2, {-1.19f, 0, 3.20f}, .21f, NULL},
+    {1, {.83f, 0, 2.62f}, -.16f, NULL},
+    {RAGWING, {1.38f, 1.82f, -4.4f}, -.19f, NULL},
+    {RAGWING, {-1.7f, 2.38f, -51.82f}, .32f, "Freight Quay"},
+    {RAGWING, {2.31f, 1.97f, -57.76f}, -.38f, "Freight Quay"},
 };
 
 static void clear_effects(Habitat *h)
@@ -39,19 +43,17 @@ static bool populate(Habitat *h, RelayEncounter *e)
    clear_effects(h);
    for (unsigned i = 0; i < ROOSTS; i++)
    {
-      Burrling *b = &h->animals[i];
-      *b = (Burrling){.breed = roosts[i].breed, .feet = roosts[i].feet, .yaw = roosts[i].yaw};
+      Minion *b = &h->animals[i];
+      *b = (Minion){.breed = roosts[i].breed, .feet = roosts[i].feet, .yaw = roosts[i].yaw};
       b->previous = b->feet;
       b->previous_yaw = b->yaw;
       b->ready = 72 + i * 5;
       b->room = e->level.start;
-      if (i == 3)
-         b->room = e->level.exit;
-      if (i == 2)
+      if (roosts[i].room)
          for (unsigned j = 0; j < e->level.room_count; j++)
-            if (!strcmp(e->level.rooms[j].name, "Turbine Hall"))
+            if (!strcmp(e->level.rooms[j].name, roosts[i].room))
                b->room = &e->level.rooms[j];
-      b->id = fw_entity_register_in(e->entities, e->run.group, b, EYE_CREATURE);
+      b->id = fw_entity_register_in(e->entities, e->run.group, b, STATION_MINION);
       if (!b->id.value)
          return false;
    }
@@ -64,7 +66,7 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
       return false;
    RelayEncounter *e = map->data;
    Habitat *h = map->host = fw_alloc_push_struct(map->storage, Habitat);
-   h->animals = fw_world_array(map->level, Burrling, ROOSTS);
+   h->animals = fw_world_array(map->level, Minion, ROOSTS);
    h->animal_records = fw_world_ref(map->level, h->animals);
    // The walking colliders stop at the masonry. Include the visible trim
    // at the two roosts from canteen() and engine_room() in create_shift.py.
@@ -106,36 +108,49 @@ static bool start(fw_game_t *g)
    s->shift.custom = true;
    if (!shift_module().init(g) || !arsenal_init(g))
       return false;
-   for (unsigned i = 0; i < BURRLINGS; i++)
+   for (unsigned i = 0; i < MINION_TYPES; i++)
    {
       char path[96];
-      snprintf(path, sizeof path, "assets/burrlings/%s.glb", breeds[i]);
-      s->model[i] = fw_renderer_load_model(g->renderer, path);
-      if (!s->model[i])
-         return false;
-      static const char *const clips[BEHAVIORS] = {"Watch", "Sprint", "Pounce", "Pounce", "Pounce", "Pounce"};
-      for (unsigned j = 0; j < BEHAVIORS; j++)
-         if (!(s->motion[i][j] = fw_model_clip(s->model[i], clips[j])))
+      const char *const *names = i == RAGWING ? ragwing_names : gib_names;
+      if (i == RAGWING)
+         snprintf(path, sizeof path, "assets/ragwing.glb");
+      else
+      {
+         snprintf(path, sizeof path, "assets/burrlings/%s.glb", breeds[i]);
+         s->model[i] = fw_renderer_load_model(g->renderer, path);
+         if (!s->model[i])
             return false;
-      s->burst[i] = fw_model_clip(s->model[i], "Burst");
-      if (!s->burst[i])
-         return false;
-      snprintf(path, sizeof path, "assets/burrlings/gibs/%s.glb", breeds[i]);
+         static const char *const clips[BEHAVIORS] = {"Watch", "Sprint", "Pounce", "Pounce", "Pounce", "Pounce"};
+         for (unsigned j = 0; j < BEHAVIORS; j++)
+            if (!(s->motion[i][j] = fw_model_clip(s->model[i], clips[j])))
+               return false;
+         s->burst[i] = fw_model_clip(s->model[i], "Burst");
+         if (!s->burst[i])
+            return false;
+         snprintf(path, sizeof path, "assets/burrlings/gibs/%s.glb", breeds[i]);
+      }
       const fw_part_library_t *lib = fw_renderer_load_parts(g->renderer, path);
       if (!lib)
          return false;
       for (unsigned j = 0; j < GIB_MESHES; j++)
-         if (!(s->parts[i][j] = fw_part_find(lib, gib_names[j])))
+         if (!(s->parts[i][j] = fw_part_find(lib, j < GIB_COUNT ? names[j] : gib_names[j])))
             return false;
       const fw_part_colliders_t *solids[GIB_COUNT];
       for (unsigned j = 0; j < GIB_COUNT; ++j)
          solids[j] = fw_part_colliders(s->parts[i][j]);
-      if (!fragments_rig(&s->rigs[i], solids))
+      if (!fragments_rig(&s->rigs[i], solids, names))
       {
          fw_log(FW_LOG_ERROR, "station", "Invalid fragment dimensions in %s", path);
          return false;
       }
    }
+   const unsigned flexible[] = {SAIL_L, SAIL_R, MAW_L, MAW_R, ABDOMEN};
+   for (unsigned j = 0; j < sizeof flexible / sizeof *flexible; j++)
+      if (fw_part_weight(s->parts[RAGWING][flexible[j]], "Flex") != 0)
+      {
+         fw_log(FW_LOG_ERROR, "station", "Missing Flex target on %s", ragwing_names[flexible[j]]);
+         return false;
+      }
    return true;
 }
 
@@ -183,10 +198,12 @@ static void update(fw_game_t *g, bool paused)
 
    for (unsigned i = 0; i < ROOSTS; i++)
    {
-      Burrling *b = &h->animals[i];
+      Minion *b = &h->animals[i];
       if (b->released)
          continue;
-      if (b->struck && (r->time.game_ticks - b->struck) * FW_TICK_DT >= s->burst[b->breed]->duration)
+      uint64_t age = r->time.game_ticks - b->struck;
+      if (b->struck &&
+          (b->breed == RAGWING ? age >= WING_BURST_TICKS : age * FW_TICK_DT >= s->burst[b->breed]->duration))
       {
          b->released = true;
          FragmentBurst *effect = &h->effects[i];
@@ -201,6 +218,20 @@ static void update(fw_game_t *g, bool paused)
              (uint32_t)(relay->seed + b->struck * 7919 + i),
              rig->pivot);
          gibs_scale(&effect->visual, b->feet, scale);
+         if (b->breed == RAGWING)
+         {
+            // Tear the sails away from the body and carry the flight momentum through impact.
+            for (unsigned j = 0; j < GIB_PIECES; j++)
+            {
+               Gib *piece = effect->visual.pieces + j;
+               piece->velocity = fw_add(piece->velocity, fw_scale(b->velocity, .23f));
+               if (j == SAIL_L || j == SAIL_R)
+               {
+                  piece->velocity = fw_add(piece->velocity, fw_scale(piece->pose.x, j == SAIL_R ? 1.25f : -1.25f));
+                  piece->spin *= .58f;
+               }
+            }
+         }
          if (!fragments_release(h->physics, effect, rig, b->yaw))
             fw_log(FW_LOG_WARNING, "station", "Debris unavailable, continuing with spray only");
       }
@@ -212,7 +243,7 @@ static void update(fw_game_t *g, bool paused)
 // while airborne, since the controller has already advanced the feet.
 static fw_model_instance_t stance(
     const Station *s,
-    const Burrling *b,
+    const Minion *b,
     unsigned index,
     Behavior state,
     float age,
@@ -253,7 +284,7 @@ static fw_model_instance_t stance(
 }
 
 static fw_model_instance_t
-animal_pose(const Station *s, const Burrling *b, unsigned index, uint64_t tick, float alpha, fw_vec3_t feet, float yaw)
+animal_pose(const Station *s, const Minion *b, unsigned index, uint64_t tick, float alpha, fw_vec3_t feet, float yaw)
 {
    float age = tick - b->since + alpha;
    fw_model_instance_t pose = stance(s, b, index, b->behavior, age, alpha, feet, yaw);
@@ -306,7 +337,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    memcpy(parts, scene->parts.batches, count * sizeof(*parts));
    for (unsigned i = 0; i < ROOSTS; i++)
    {
-      const Burrling *b = &s->habitat->animals[i];
+      const Minion *b = &s->habitat->animals[i];
       fw_vec3_t feet = b->struck ? b->feet : fw_lerp(b->previous, b->feet, ctx->alpha);
       fw_vec3_t offset = fw_sub(ctx->view->camera.eye, feet);
       bool nearby = fw_dot(offset, offset) < 36.f;
@@ -340,18 +371,28 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
          continue;
       }
 
-      if (nearby && scene->light_count < FW_MAX_VISIBLE_LIGHTS)
-         lights[scene->light_count++] = (fw_light_t){
-             .type = FW_LIGHT_POINT,
-             .position = fw_add(feet, fw_vec3(0, .045f * scale, 0)),
-             .color = {.001f, .001f, .001f},
-             .intensity = 1,
-             .radius = .32f * scale};
       float yaw = b->struck ? b->yaw : b->previous_yaw + (b->yaw - b->previous_yaw) * ctx->alpha;
-      fw_model_instance_t *pose = fw_alloc_push_struct(ctx->frame, fw_model_instance_t);
-      *pose = animal_pose(s, b, i, tick, ctx->alpha, feet, yaw);
-      models[scene->model_batch_count++] =
-          (fw_model_batch_t){.model = s->model[b->breed], .instances = pose, .count = 1};
+      if (b->breed == RAGWING)
+      {
+         fw_part_pose_t *poses = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, GIB_COUNT);
+         ragwing_pose(s, b, i, tick, ctx->alpha, feet, yaw, scale, poses);
+         for (unsigned j = 0; j < GIB_COUNT; j++)
+            parts[count++] = (fw_part_batch_t){.part = s->parts[RAGWING][j], .poses = poses + j, .count = 1};
+      }
+      else
+      {
+         if (nearby && scene->light_count < FW_MAX_VISIBLE_LIGHTS)
+            lights[scene->light_count++] = (fw_light_t){
+                .type = FW_LIGHT_POINT,
+                .position = fw_add(feet, fw_vec3(0, .045f * scale, 0)),
+                .color = {.001f, .001f, .001f},
+                .intensity = 1,
+                .radius = .32f * scale};
+         fw_model_instance_t *pose = fw_alloc_push_struct(ctx->frame, fw_model_instance_t);
+         *pose = animal_pose(s, b, i, tick, ctx->alpha, feet, yaw);
+         models[scene->model_batch_count++] =
+             (fw_model_batch_t){.model = s->model[b->breed], .instances = pose, .count = 1};
+      }
       if (b->struck)
       {
          continue;
@@ -359,7 +400,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       fw_instance_t *box = fw_alloc_push_struct(ctx->frame, fw_instance_t);
       *box = (fw_instance_t){
           .center = fw_add(feet, fw_vec3(0, .115f * scale, 0)),
-          .size = fw_scale(fw_vec3(.32f, .23f, .29f), scale),
+          .size = fw_scale(b->breed == RAGWING ? fw_vec3(.29f, .229f, .29f) : fw_vec3(.32f, .23f, .29f), scale),
           .yaw = yaw};
       fw_rigid_batch_t *pick = &rigid[scene->rigid_count++];
       *pick = fw_rigid_boxes(box, 1);

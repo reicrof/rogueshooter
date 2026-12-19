@@ -1,12 +1,16 @@
 #include "fragments.h"
 #include <string.h>
 
-bool fragments_rig(GibRig *rig, const fw_part_colliders_t *parts[GIB_COUNT])
+// Slot 2 is the heavy, spherical core in both rigs.
+const char *const ragwing_names[GIB_COUNT] =
+    {"SailL", "SailR", "Heart", "MawL", "MawR", "SickleL", "SickleR", "Mask", "Abdomen"};
+
+bool fragments_rig(GibRig *rig, const fw_part_colliders_t *parts[GIB_COUNT], const char *const names[GIB_COUNT])
 {
    for (unsigned i = 0; i < GIB_COUNT; ++i)
    {
       const fw_part_colliders_t *p = parts[i];
-      if (!p || strcmp(p->name, gib_names[i]) || p->count > FW_SHAPES_PER_BODY)
+      if (!p || strcmp(p->name, names[i]) || p->count > FW_SHAPES_PER_BODY)
          return false;
       rig->pivot[i] = p->placement.origin;
       if (p->count)

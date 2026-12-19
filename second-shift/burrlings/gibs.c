@@ -93,7 +93,9 @@ void gibs_spawn_at(
     uint32_t seed,
     const fw_vec3_t pivots[GIB_COUNT])
 {
+#ifdef GIB_STUDY
    assert(variant < 4);
+#endif
    float fan = 6.2831853f * ((seed * 2654435761u) >> 8) / 16777216.f;
    *b = (GibBurst){.variant = variant, .ground = ground};
    fw_vec3_t center = fw_add(feet, fw_vec3(0, .095f, 0));

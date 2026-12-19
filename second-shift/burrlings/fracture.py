@@ -75,22 +75,25 @@ EFFECTS=['Blood','Spark','Spurt','Stain']
 
 
 def paint(name):
-    colors=COLORS[name].split()
-    img=bpy.data.images.new(name+' blood',width=256,height=8,alpha=False)
+    return palette(name+' blood', COLORS[name].split(), .714)
+
+
+def palette(name, colors, roughness):
+    img=bpy.data.images.new(name,width=256,height=8,alpha=False)
     pixels=[]
     for slot in range(16):
-        c=colors[min(4,slot)]
+        c=colors[min(len(colors)-1,slot)]
         pixels+=([int(c[i:i+2],16)/255 for i in (0,2,4)]+[1.])*16
     img.pixels[:]=pixels*8
     img.pack()
-    mat=bpy.data.materials.new('Blood')
+    mat=bpy.data.materials.new(name)
     mat.use_nodes=True
     bs=mat.node_tree.nodes['Principled BSDF']
     tex=mat.node_tree.nodes.new('ShaderNodeTexImage')
     tex.image=img
     tex.interpolation='Closest'
     mat.node_tree.links.new(tex.outputs['Color'],bs.inputs['Base Color'])
-    bs.inputs['Roughness'].default_value=.714
+    bs.inputs['Roughness'].default_value=roughness
     return mat
 
 

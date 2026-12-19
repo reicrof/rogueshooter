@@ -139,9 +139,9 @@ static bool hit(Station *s, fw_entity_id_t id, int damage, fw_vec3_t direction, 
 {
    RelayEncounter *e = s->shift.relay.encounter;
    fw_entity_ref_t ref = fw_entity_lookup(e->entities, id);
-   if (ref.kind == EYE_CREATURE && ref.object)
+   if (ref.kind == STATION_MINION && ref.object)
    {
-      Burrling *b = ref.object;
+      Minion *b = ref.object;
       if (b->struck || b->released)
          return false;
       b->struck = tick;
@@ -198,7 +198,7 @@ static void step_charge(Station *s, uint64_t tick)
          // Detonate on contact even if the target is well in front of the wall.
          for (unsigned i = 0; i < ROOSTS; i++)
          {
-            Burrling *b = &s->habitat->animals[i];
+            Minion *b = &s->habitat->animals[i];
             fw_vec3_t d = fw_sub(fw_add(b->feet, fw_vec3(0, .24f, 0)), c->position);
             if (!b->struck && !b->released && fw_dot(d, d) < .13f)
                c->detonate = tick;
@@ -231,7 +231,7 @@ static void step_charge(Station *s, uint64_t tick)
       fw_vec3_t p;
       if (i < ROOSTS)
       {
-         Burrling *b = &s->habitat->animals[i];
+         Minion *b = &s->habitat->animals[i];
          if (b->struck || b->released || b->room != e->run.room)
             continue;
          id = b->id;
@@ -270,8 +270,8 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
    {
       fw_entity_ref_t ref = fw_entity_lookup(g->entities, center);
       fw_vec3_t p;
-      if (ref.kind == EYE_CREATURE && ref.object)
-         p = fw_add(((Burrling *)ref.object)->feet, fw_vec3(0, .24f, 0));
+      if (ref.kind == STATION_MINION && ref.object)
+         p = fw_add(((Minion *)ref.object)->feet, fw_vec3(0, .24f, 0));
       else if (ref.kind == RELAY_WARDEN)
          p = fw_entity_position(g->entities, center);
       else

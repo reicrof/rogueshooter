@@ -31,7 +31,7 @@ static bool blocked(const RelayEncounter *e, fw_vec3_t p, fw_vec3_t d, float h, 
    return false;
 }
 
-static void change(Burrling *b, Behavior state, uint64_t tick)
+static void change(Minion *b, Behavior state, uint64_t tick)
 {
    if (b->since != tick)
    {
@@ -42,7 +42,7 @@ static void change(Burrling *b, Behavior state, uint64_t tick)
    b->since = tick;
 }
 
-static void tick_one(Station *s, Burrling *b, fw_vec3_t player, unsigned index)
+static void tick_one(Station *s, Minion *b, fw_vec3_t player, unsigned index)
 {
    RelayEncounter *e = s->shift.relay.encounter;
    RelayRun *r = &e->run;
@@ -89,8 +89,8 @@ static void tick_one(Station *s, Burrling *b, fw_vec3_t player, unsigned index)
          // Give the pack a little elbow room when closing on the same target.
          for (unsigned i = 0; i < ROOSTS; i++)
          {
-            Burrling *other = &s->habitat->animals[i];
-            if (other == b || other->struck || other->released)
+            Minion *other = &s->habitat->animals[i];
+            if (other == b || other->breed == RAGWING || other->struck || other->released)
                continue;
             fw_vec3_t away = fw_sub(b->feet, other->feet);
             float n = length_xz(away);
@@ -174,16 +174,21 @@ static void tick_one(Station *s, Burrling *b, fw_vec3_t player, unsigned index)
    if (b->behavior == LEAP && !b->bit && distance < .86f && fabsf(player.y - b->feet.y - .25f) < .8f && visible)
    {
       b->bit = true;
-      if (now >= r->hurt_until)
-      {
-         r->health -= 10;
-         r->hurt_until = now + FW_TICKS_MS(750);
-         if (r->health <= 0)
-         {
-            r->health = 0;
-            r->phase = DOWN;
-         }
-      }
+      minion_bite(r, 10);
+   }
+}
+
+void minion_bite(RelayRun *r, int damage)
+{
+   uint64_t now = r->time.game_ticks;
+   if (now < r->hurt_until)
+      return;
+   r->health -= damage;
+   r->hurt_until = now + FW_TICKS_MS(750);
+   if (r->health <= 0)
+   {
+      r->health = 0;
+      r->phase = DOWN;
    }
 }
 
@@ -197,27 +202,32 @@ void pursuit_step(fw_game_t *game)
    fw_vec3_t player = fw_entity_position(game->entities, r->player);
    for (unsigned i = 0; i < ROOSTS; i++)
    {
-      Burrling *b = &s->habitat->animals[i];
+      Minion *b = &s->habitat->animals[i];
       if (b->struck || b->released || b->room != r->room)
          continue;
-      tick_one(s, b, player, i);
-      if (b->behavior == CHASING)
+      if (b->breed == RAGWING)
+         ragwing_step(s, b, player, i);
+      else
       {
-         // The planted tripod in movement.py travels 292 mm per cycle
-         // before the export scale and the station's 2x model scale.
-         b->stride += length_xz(fw_sub(b->feet, b->previous)) / (.292f * .69f * 2);
-         if (b->stride >= 1)
+         tick_one(s, b, player, i);
+         if (b->behavior == CHASING)
          {
-            b->stride -= 1;
-            b->previous_stride -= 1;
+            // The planted tripod in movement.py travels 292 mm per cycle
+            // before the export scale and the station's 2x model scale.
+            b->stride += length_xz(fw_sub(b->feet, b->previous)) / (.292f * .69f * 2);
+            if (b->stride >= 1)
+            {
+               b->stride -= 1;
+               b->previous_stride -= 1;
+            }
          }
-      }
-      if (b->behavior == VAULT || b->behavior == LEAP)
-      {
-         float speed = b->behavior == VAULT ? 5.4f : 5.05f;
-         if (b->since == r->time.game_ticks)
-            b->previous_flight = 0;
-         b->flight = fminf(1, fmaxf(0, .5f - .5f * b->velocity.y / speed));
+         if (b->behavior == VAULT || b->behavior == LEAP)
+         {
+            float speed = b->behavior == VAULT ? 5.4f : 5.05f;
+            if (b->since == r->time.game_ticks)
+               b->previous_flight = 0;
+            b->flight = fminf(1, fmaxf(0, .5f - .5f * b->velocity.y / speed));
+         }
       }
       if (r->phase == DOWN)
       {

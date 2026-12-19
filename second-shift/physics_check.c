@@ -40,7 +40,7 @@ static void load_rig(GibRig *rig, unsigned index, fw_alloc_t *assets)
       for (unsigned j = 0; j < GIB_COUNT; ++j)
          if (!strcmp(parts[i].name, gib_names[j]))
             solids[j] = &parts[i];
-   REQUIRE(fragments_rig(rig, solids));
+   REQUIRE(fragments_rig(rig, solids, gib_names));
 }
 
 int main(int argc, char **argv)

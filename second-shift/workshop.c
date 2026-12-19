@@ -23,11 +23,21 @@ enum
    HOARFROST,
    NIGHTBLOOM,
    INSPECTOR,
-   EMPTY
+   EMPTY,
+   FLIER,
+   FLIGHT
 };
-static const char *const labels[] = {"Enemy", "Map", "Weapon", "Upgrade", "Item", "Burrling AI"};
-static const char *const opponents[] =
-    {"Mixed pack", "Briar", "Ripsaw", "Hoarfrost", "Nightbloom", "Inspector", "Empty lane"};
+static const char *const labels[] = {"Enemy", "Map", "Weapon", "Upgrade", "Item", "Minion AI"};
+static const char *const opponents[] = {
+    "Mixed pack",
+    "Briar",
+    "Ripsaw",
+    "Hoarfrost",
+    "Nightbloom",
+    "Inspector",
+    "Empty lane",
+    "Ragwing",
+    "Ragwing flight"};
 static const char *const maps[] = {"Test shed", "Platform 12", "Turbine Hall", "Freight Quay"};
 static const char *const mods[] =
     {"+1 rank", "-1 rank", "All ranks 5", "Reset ranks", "Overcharge", "Quick cycle", "Stock core"};
@@ -89,7 +99,7 @@ static void remember(fw_game_t *g)
    }
 }
 
-static void retire(fw_game_t *g, Burrling *b)
+static void retire(fw_game_t *g, Minion *b)
 {
    fw_entity_request_destroy(g->entities, b->id);
    b->released = true;
@@ -152,7 +162,7 @@ static void restore(fw_game_t *g)
    }
    for (unsigned i = 0; i < ROOSTS; i++)
    {
-      Burrling *b = s->habitat->animals + i;
+      Minion *b = s->habitat->animals + i;
       if (p->pack[i].struck || p->pack[i].released)
       {
          retire(g, b);
@@ -176,21 +186,26 @@ void workshop_setup(fw_game_t *g)
    unsigned pick = s->lab.formation;
    if (pick != INSPECTOR && e->level.warden_count)
       relay_defeat(e, e->level.wardens);
-   const fw_vec3_t positions[BURRLINGS] = {
-       {-.76f, .01f, .86f}, {1.23f, .01f, -.42f}, {-3, .01f, -2.29f}, {2.03f, .01f, -4.68f}};
+   const fw_vec3_t positions[MINION_TYPES] = {
+       {-.76f, .01f, .86f}, {1.23f, .01f, -.42f}, {-3, .01f, -2.29f}, {2.03f, .01f, -4.68f}, {.72f, 1.67f, -2.24f}};
+   const fw_vec3_t flight[] = {{0, 1.35f, 1.65f}, {-1.62f, 1.86f, -.83f}, {1.86f, 1.52f, -2.72f}};
+   unsigned count = pick == PACK                         ? MINION_TYPES
+                    : pick == FLIGHT                     ? COUNT(flight)
+                    : pick == INSPECTOR || pick == EMPTY ? 0
+                                                         : 1;
    for (unsigned i = 0; i < ROOSTS; i++)
    {
-      Burrling *b = s->habitat->animals + i;
-      if (i >= (pick == PACK ? BURRLINGS : pick >= INSPECTOR ? 0 : 1))
+      Minion *b = s->habitat->animals + i;
+      if (i >= count)
       {
          retire(g, b);
          continue;
       }
-      b->breed = pick == PACK ? i : pick - 1;
-      b->feet = b->previous = pick == PACK ? positions[i] : fw_vec3(0, .01f, 1.65f);
+      b->breed = pick == PACK ? i : pick >= FLIER ? RAGWING : pick - 1;
+      b->feet = b->previous = pick == PACK ? positions[i] : pick >= FLIER ? flight[i] : fw_vec3(0, .01f, 1.65f);
       b->room = e->level.start;
       b->previous_yaw = b->yaw = atan2f(-b->feet.x, 5.95f - b->feet.z);
-      b->ready = 20 + i * 5;
+      b->ready = 20 + i * (b->breed == RAGWING ? 24 : 5);
    }
 }
 
@@ -325,10 +340,15 @@ static void apply(fw_game_t *g)
          if (s->pacified)
             for (unsigned i = 0; i < ROOSTS; i++)
             {
-               Burrling *b = &s->habitat->animals[i];
+               Minion *b = &s->habitat->animals[i];
                if (!b->struck && !b->released)
                {
                   b->previous = b->feet;
+                  if (b->breed == RAGWING)
+                  {
+                     b->velocity = fw_vec3(0, 0, 0);
+                     b->wing = b->previous_wing = (WingMotion){0};
+                  }
                   b->previous_yaw = b->yaw;
                   b->from_behavior = b->behavior;
                   b->from_since = b->since;
