@@ -1,0 +1,57 @@
+{
+  "id": "shotgun",
+  "library": "shotgun",
+  "inputs": ["capacity","fire_rate"],
+  "morph_ticks": 22,
+  "stages": ["stack","tube","auto"],
+  "stats": {
+    "shells": ["capacity",[2,3,4,5,6,8]],
+    "use_ticks": ["fire_rate",[57,50,43,36,28,21]],
+    "pellets": 8
+  },
+  "shape": {
+    "length": ["capacity",[0,0.11,0.19,0.25,0.32,0.39]],
+    "stock_length": ["capacity",[0,0.07,0.16,0.33,0.36,0.4]],
+    "marks": {"stat": "shells"},
+    "vents": ["fire_rate",[0,1,2,3,4,5]]
+  },
+  "forms": [
+    {"id": "semi","min": {"capacity": 4,"fire_rate": 4},"action": "self_load","set": {"stack": 1,"tube": 1,"auto": 1}},
+    {"id": "pump","min": {"capacity": 1},"action": "pump","set": {"stack": 1,"tube": 1}},
+    {"id": "over_under","min": {"fire_rate": 1},"action": "break_open","set": {"stack": 1}},
+    {"id": "sawed_off","action": "break_open"}
+  ],
+  "motions": {
+    "pump": {"kick": [0,1,0,0,0],"stroke": [0,0,1,0,0],"slide": [0,0,1,0,0]},
+    "self_load": {"kick": [0,1,0,0,0],"slide": [0,1,0,0,0]},
+    "break_open": {"kick": [0,1,0,0,0]}
+  },
+  "palette": {
+    "metal": [0.135,0.17,0.19],
+    "trim": [0.43,0.49,0.5],
+    "wood": [0.3,0.117,0.04],
+    "brass": [0.76,0.46,0.14],
+    "rubber": [0.044,0.052,0.055]
+  },
+  "parts": {
+    "grip": {},
+    "body": {"parent": "grip","keys": {"stacked":"stack","armored":"auto"},"at": [0,0,-0.06],"size": [0.116,0.117,0.237],"material": "metal","by": {"kick": {"at": [0,0.008,-0.048],"pitch": 4}}},
+    "handle": {"parent": "body","at": [0,-0.019,0.059],"size": [0.085,0.098,0.21],"pitch": -123,"material": "wood"},
+    "stock": {"parent": "body","keys": {"cheek":"auto"},"at": [0,-0.024,0.03],"pitch": -166,"size": [0.094,0.157,0.12],"material": "wood","show": 0,"by": {"tube": {"show": 1},"stock_length": {"size": [0,0,1]}}},
+    "pad": {"parent": "stock","end": true,"size": [0.104,0.182,0.025],"material": "rubber"},
+    "upper": {"parent": "body","end": true,"at": [0.034,0,0],"size": [0.064,0.064,0.32],"material": "trim","by": {"stack": {"turn": 90},"length": {"size": [0,0,1]}}},
+    "crown": {"parent": "upper","end": true,"at": [0,0,-0.036],"size": [0.069,0.069,0.036],"material": "metal"},
+    "muzzle": {"parent": "upper","end": true},
+    "lower": {"parent": "body","mesh":"upper","end": true,"at": [-0.034,0,0],"size": [0.064,0.064,0.32],"material": "trim","by": {"stack": {"turn": 90},"length": {"size": [0,0,0.84]},"tube": {"size": [-0.014,-0.014,-0.055]}}},
+    "secondary": {"parent": "lower","end": true,"by": {"tube": {"show": -1}}},
+    "clasp": {"parent":"lower","end":true,"at":[0,0.034,-0.047],"size":[0.07,0.14,0.022],"material":"metal","show":0,"by":{"tube":{"show":1}}},
+    "cap": {"parent": "lower","end": true,"size": [0.057,0.057,0.022],"material": "brass","show": 0,"by": {"tube": {"show": 1}}},
+    "fore": {"parent": "body","end": true,"at": [0,-0.039,0.092],"size": [0.098,0.067,0.149],"material": "wood","by": {"stack": {"at": [0,-0.022,0]},"stroke": {"at": [0,0,-0.082]},"auto": {"show": -1}}},
+    "ribs": {"parent": "fore","at": [0,0,0.008],"size": [0.105,0.074,0.011],"material": "rubber","repeat": {"channel": "vents","count": 5,"step": [0,0,0.027]}},
+    "shroud": {"parent": "body","end": true,"at": [0,-0.003,0.006],"size": [0.115,0.134,0.353],"material": "metal","show": 0,"by": {"auto": {"show": 1}}},
+    "slots": {"parent": "shroud","at": [0,0.024,0.027],"size": [0.119,0.026,0.031],"material": "rubber","repeat": {"channel": "vents","count": 5,"step": [0,0,0.062]}},
+    "optic": {"parent": "body","mount":"optic_mount","at": [0,0.076,0.055],"size": [0.069,0.041,0.116],"material": "rubber","show": 0,"by": {"auto": {"show": 1}}},
+    "bolt": {"parent": "body","at": [-0.059,0.022,0.1],"size": [0.018,0.036,0.094],"material": "trim","show": 0,"by": {"tube": {"show": 1},"slide": {"at": [0,0,-0.087]}}},
+    "indicator": {"parent": "body","at": [0.058,-0.017,0.041],"size": [0.006,0.014,0.007],"material": "brass","repeat": {"channel": "marks","count": 8,"step": [0,0,0.017]}}
+  }
+}

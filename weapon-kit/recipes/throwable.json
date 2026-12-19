@@ -1,0 +1,47 @@
+{
+  "id": "throwable",
+  "inputs": ["power","radius","split","gravity"],
+  "stats": {
+    "damage": ["power",[20,30,40,50,60,70]],
+    "radius": ["radius",[1.5,2,2.5,3,3.5,4]],
+    "pulses": ["split",[1,2,3,4,5,6]],
+    "pull": ["gravity",[0,0.15,0.3,0.45,0.6,0.75]],
+    "use_ticks": 52
+  },
+  "shape": {
+    "bulk": ["power",[0,0.006,0.012,0.018,0.024,0.03]],
+    "ring": ["radius",[0,0.008,0.016,0.024,0.032,0.04]],
+    "split": ["split",[0,0.2,0.4,0.6,0.8,1]],
+    "pods": {"stat": "pulses"},
+    "gap": ["gravity",[0,0.02,0.04,0.06,0.08,0.1]]
+  },
+  "forms": [
+    {"id": "gravity_swarm","min": {"split": 3,"gravity": 3},"action": "throw"},
+    {"id": "rift_cluster","min": {"split": 1,"gravity": 1},"action": "throw"},
+    {"id": "swarm","min": {"split": 1},"action": "throw"},
+    {"id": "vortex","min": {"gravity": 1},"action": "throw"},
+    {"id": "shockwave","min": {"power": 3,"radius": 3},"action": "throw"},
+    {"id": "pulse","action": "throw"}
+  ],
+  "motions": {
+    "throw": {"wind": [0,1,-0.9,-0.39,0]}
+  },
+  "palette": {
+    "metal": [0.135,0.17,0.19],
+    "trim": [0.43,0.49,0.5],
+    "wood": [0.3,0.117,0.04],
+    "brass": [0.76,0.46,0.14],
+    "rubber": [0.044,0.052,0.055],
+    "olive": [0.21,0.28,0.17],
+    "violet": [0.52,0.14,0.7]
+  },
+  "parts": {
+    "grip": {"by": {"wind": {"pitch": 43,"at": [0,0.06,-0.074]}}},
+    "core": {"parent": "grip","size": [0.127,0.127,0.124],"material": "olive","by": {"bulk": {"size": [1,1,1]}}},
+    "belt": {"parent": "core","at": [0,0,0.041],"size": [0.135,0.135,0.039],"material": "brass","by": {"ring": {"size": [1,1,0]},"bulk": {"size": [1,1,0]}}},
+    "cap": {"parent": "core","end": true,"size": [0.117,0.117,0.028],"material": "metal","by": {"gap": {"at": [0,0,1]}}},
+    "field": {"parent": "core","end": true,"size": [0.073,0.073,0.001],"show": 0,"material": "violet","by": {"gap": {"size": [0,0,1],"show": 50}}},
+    "petal": {"parent": "core","at": [0.121,0,-0.012],"size": [0.034,0.031,0.164],"material": "trim","show": 0,"by": {"split": {"show": 5,"at": [0.031,0,0]}},"repeat": {"channel": "pods","count": 6,"ring": true}},
+    "release": {"parent": "core","at": [0,0,0.062]}
+  }
+}

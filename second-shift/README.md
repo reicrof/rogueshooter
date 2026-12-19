@@ -1,0 +1,67 @@
+# RogueShooter / Second Shift
+
+The last electric is leaving Platform 12. Cross the station, find the amber core and fight through the generating hall to reach the freight quay. This standalone level uses Fieldwork's Relay game mode. It has its own scenes and shaders. Concourse and its saves stay separate.
+
+## Play on Linux
+
+Unpack the Linux x86-64 archive into an empty directory and run `./second-shift` from there. Keep the assets and shaders next to the executable. The game needs a Vulkan-capable graphics driver.
+
+| Input | Action |
+| --- | --- |
+| WASD and mouse | Walk and look |
+| Left mouse | Fire, hold for automatic fire |
+| Space | Jump |
+| B | Toggle gib collision outlines (off by default) |
+| E | Use the payphone or vending machine, or return to the phone after defeat |
+| Left or right arrow | Fit Overcharge or Quick Cycle when prompted |
+| Esc | Pause or resume |
+| R or Enter while paused | Restart or quit |
+
+### Route
+
+1. **Platform 12** — The signal box is on the right. Climb the steel stairs to visit the dispatch desk, or enter the canteen on the left through its side door. Clear the two Inspectors. Walk into the amber core by the red points lever and choose your upgrade. Overcharge doubles damage. Quick Cycle doubles firing speed.
+2. **Turbine Hall** — The center ramp descends between the turbines. The two outer galleries give you a higher line of sight. Clear three Inspectors to open the far shutter.
+3. **Freight Quay** — Use the shipping containers for cover. Clear the final three Inspectors, then step onto the teal pad beside the generator under the far railway.
+
+### Burrlings
+
+Three Burrlings guard the Platform 12 walkway. Briar has a bright amber eye. Hoarfrost lurks behind a cable trunk and Ripsaw watches the right lane. All six creatures, their hitboxes and their fragments are twice the size of the original animation study. A single carbine hit breaks it apart. Ripsaw perches on the far canteen table, Hoarfrost waits by the left wall of the turbine hall, and Nightbloom sits between the rails on the freight quay. These optional targets stay in place. They count toward accuracy and leave the Inspector objectives and ticket rewards unchanged.
+
+The shot pushes nine pieces in the direction of fire. Overcharge gives a stronger impulse. The curved eye rolls, the shell and limbs tumble, and each variant leaves its own colour of spray on the scenery. The effect clears in two seconds. Pause freezes it. Restart restores all six creatures.
+
+Press **B** before firing to see the active physics shapes. Mint wireframes show the eight rotating boxes. Dashed lines mark their far edges. Gold shows the eye sphere. The overlay draws through scenery. The boxes measure 87% of each mesh’s local dimensions, so thin extremities can extend beyond them. The meshes shrink during the final fade while their colliders keep the original size until removal. Spray uses line traces and has no rigid bodies. A custom action bound to B takes priority.
+
+### Station services
+
+- **Night Call** — Stand at the red handset under the blue hood on your right as you arrive. Press E to save one return. If you go down, press E again to come back to the phone at full health. Your upgrade, opened gates, and defeated enemies stay as they were. The phone works once per run.
+- **Stores** — Every Inspector you defeat gives you a ticket. The red machine outside the canteen takes one ticket for up to 40 suit points. Walk up to the front and press E.
+- **Rail signals** — The green lenses mark a cleared platform, an open station shutter, and an active extraction pad. Trains and industrial machinery are scenery.
+
+Restarting begins a fresh run and clears the phone and tickets.
+
+## Build from the workspace
+
+The source directory is `RogueShooter/second-shift`. It expects the sibling Fieldwork tree with mesh parts enabled and the existing weapon kit. The supplied GLBs are ready to use. The build uses Python 3 to extract their collision bounds and a C++17 compiler for Fieldwork’s bundled qu3e solver. The Linux build needs the same SDL3 and GLSL tools as the kit.
+
+```sh
+make -C ../Fieldwork fieldwork
+make -C second-shift run
+```
+
+To use just the map with a standard RogueShooter build, run the following command from the RogueShooter project root. The stock build uses its own lighting, carbine and wardens. The station services, animated railcars, custom dusk shaders, Inspectors and morphing gun are included in the dedicated build.
+
+```sh
+../Fieldwork/build/debug/rogueshooter --room relay --map "$PWD/second-shift/assets/maps/second-shift.glb"
+```
+
+### Edit and verify
+
+- `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `make -C second-shift art` to overwrite both generated GLBs. Save hand edits separately.
+- `assets/maps/second-shift.glb` contains the static level. The hidden box helpers are both collision and navigation inputs. The `relay_room` and `relay_kind` properties on empty nodes define encounters. `assets/shift-actors.glb` contains the moving train and the Inspector's coat and boots.
+- `shift.c` connects those assets and the Forge model to the existing Relay controller. `shaders/` contains the sky, painted materials, safety stripes and print finish. The build shares the weapon kit's noise, outline resolve and antialiasing code.
+- `station.c` adds the shootable Burrlings to the playable game and releases debris at the end of the Burst clip. The positions and facing angles are in `roosts`. Keep the two extra trim boxes in `prepare` aligned with the enamel table and turbine wall panel if you edit the level.
+- `fragments.cpp` runs a separate qu3e scene at 120 Hz with the map’s static collision boxes and gravity. The eye uses a sphere. Other pieces use rotating boxes fit to their exported meshes. They collide with scenery immediately and with one another after 0.1 seconds. Spray uses segment queries. The debris cannot move actors, hit moving doors, trigger sensors or block gunfire.
+- `make -C second-shift physics-check` tests the simulation without a window. `make -C second-shift impacts` records a real-time first-person shot and four half-speed close-ups to `examples/burrling-physics.mp4`.
+- `make -C second-shift colliders` records the impact sequence with live physics outlines and renders all nine pieces at the same scale for each variant. The labelled sheets and clip in `examples/` use FFmpeg with drawtext and Ubuntu fonts. Dimensions come from the shapes in the solver.
+- `make -C second-shift check` tests the Burrling hits, surface contacts, pause and restart, runs two input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `make -C second-shift capture` records a silent 3D camera tour with FFmpeg. Both tasks open a test window.
+- `make -C second-shift package` archives the selected build. Use `OUT=build/release SDK=../../Fieldwork/build/release` with a matching release SDK.

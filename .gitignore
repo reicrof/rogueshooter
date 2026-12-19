@@ -1,0 +1,10 @@
+build/
+__pycache__/
+*.blend[0-9]*
+*.zip
+*.tar.gz
+*.patch
+*.mp4
+examples/
+/art/
+*.png

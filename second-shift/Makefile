@@ -1,0 +1,133 @@
+# Native RogueShooter Relay module with a private shader directory.
+ENGINE_DIR ?= ../../Fieldwork
+KIT ?= ../weapon-kit
+SDK ?= $(ENGINE_DIR)/build/debug
+OUT ?= build
+RELAY := $(ENGINE_DIR)/src/relay
+GLSLC ?= $(if $(wildcard $(ENGINE_DIR)/.sdk/bin/glslc),$(ENGINE_DIR)/.sdk/bin/glslc,glslc)
+SDL_LIBS ?= $(shell pkg-config --libs sdl3 2>/dev/null || echo "$(ENGINE_DIR)/.sdk/lib/libSDL3.a")
+CPPFLAGS += -I$(ENGINE_DIR)/src -I$(KIT) -I$(OUT)
+# GPU capture accesses the SDK's renderer struct, which omits debug fields in release.
+ifneq ($(filter release release-%,$(notdir $(SDK))),)
+CPPFLAGS += -DNDEBUG
+endif
+CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
+LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
+COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o collider_overlay.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
+SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/colliders.frag.spv $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
+BREEDS := Briar Ripsaw Hoarfrost Nightbloom
+BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
+DATA := $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(OUT)/assets/forge.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav
+
+.PHONY: all run art check capture
+all: $(OUT)/second-shift
+run: all
+	cd $(OUT) && DHOP=0 ./second-shift
+art:
+	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)"
+check: $(OUT)/check physics-check check-routes
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 ./check
+$(OUT)/second-shift: $(OUT)/main.o $(COMMON) | $(DATA)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(OUT)/check: $(OUT)/check.o $(COMMON) | $(DATA)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(OUT)/check.o: CPPFLAGS += -I$(ENGINE_DIR)/.sdk/include $(shell pkg-config --cflags sdl3 2>/dev/null)
+$(OUT)/catalog.inc: $(KIT)/compile_catalog.py $(wildcard $(KIT)/recipes/*.json $(KIT)/assets/*.glb)
+	@mkdir -p $(@D)
+	python3 $< $(KIT)/recipes $@ --assets $(KIT)/assets
+$(OUT)/weapon.o: $(OUT)/catalog.inc
+$(OUT)/fragments.o: fragments.cpp Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) -I$(ENGINE_DIR)/vendor/qu3e/src $(CXXFLAGS) -std=c++17 -g -O2 -fno-rtti -fno-exceptions -MMD -MP -c $< -o $@
+$(OUT)/gib_shapes.inc: burrlings/gib_shapes.py $(wildcard burrlings/assets/gibs/*.glb)
+	@mkdir -p $(@D)
+	cd burrlings && python3 gib_shapes.py "$(abspath $@)"
+$(OUT)/game-gibs.o: burrlings/gibs.c $(OUT)/gib_shapes.inc Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+$(OUT)/assets/burrlings/%.glb: burrlings/assets/%.glb
+	@mkdir -p $(@D)
+	cp $< $@
+# Share the viewer's pigment and soft contact shadows with the playable level.
+$(OUT)/base.glsl: shaders/pbr_map.frag Makefile
+	@mkdir -p $(@D)
+	sed -e '/^#version/d' -e 's/void main/void paintScene/' $< > $@
+$(OUT)/closeup.glsl: underfoot/closeup.frag Makefile
+	@mkdir -p $(@D)
+	sed -e '/^#version/d' -e 's/void main/void backdrop/' $< > $@
+$(OUT)/shaders/pbr_map.frag.spv: burrlings/debris.frag $(OUT)/base.glsl $(OUT)/closeup.glsl Makefile
+	@mkdir -p $(@D)
+	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -Ishaders -I$(KIT)/comic -I$(OUT) -MD -MF $@.d -o $@ $<
+$(OUT)/shaders/pbr_skinned.frag.spv: burrlings/skin.frag burrlings/pigment.glsl Makefile
+	@mkdir -p $(@D)
+	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -I$(KIT)/comic -MD -MF $@.d -o $@ $<
+vpath %.c $(RELAY) $(KIT)
+$(OUT)/%.o: %.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+$(OUT)/shaders/%.frag.spv: shaders/%.frag
+	@mkdir -p $(@D)
+	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -I$(KIT)/comic -MD -MF $@.d -o $@ $<
+$(OUT)/shaders/%.frag.spv: $(KIT)/comic/%.frag
+	@mkdir -p $(@D)
+	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -MD -MF $@.d -o $@ $<
+$(OUT)/shaders/%.spv: $(SDK)/shaders/%.spv
+	@mkdir -p $(@D)
+	@cp $< $@
+$(OUT)/assets/%.glb: assets/%.glb
+	@mkdir -p $(@D)
+	cp $< $@
+$(OUT)/assets/forge.glb: $(KIT)/assets/forge.glb
+	@mkdir -p $(@D)
+	cp $< $@
+$(OUT)/assets/%: $(ENGINE_DIR)/assets/%
+	@mkdir -p $(@D)
+	cp $< $@
+-include $(wildcard $(OUT)/*.d $(OUT)/shaders/*.d)
+
+check-routes: $(OUT)/check
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --gibs
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --lower
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --upper
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --services
+
+capture: $(OUT)/check
+	mkdir -p $(OUT)/reel examples
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --tour
+	$(MAKE) video OUT="$(OUT)"
+video:
+	@test -f $(OUT)/reel/0587.png || { echo "Incomplete camera tour"; exit 1; }
+	ffmpeg -loglevel error -y -framerate 30 -i $(OUT)/reel/%04d.png -frames:v 588 -an -c:v libx264 -crf 17 -pix_fmt yuv420p -movflags +faststart examples/second-shift.mp4
+
+.PHONY: package check-routes video
+NOTICES := pcg/LICENSE.txt qu3e/LICENSE.txt recastnavigation/License.txt
+$(OUT)/licenses/%: $(ENGINE_DIR)/vendor/%
+	@mkdir -p $(@D)
+	cp $< $@
+
+package: all $(OUT)/assets/ui/FONT-LICENSE $(OUT)/assets/audio/CREDITS.md $(addprefix $(OUT)/licenses/,$(NOTICES))
+	sed -n '/cgltf is distributed under MIT license/,$$p' $(ENGINE_DIR)/vendor/cgltf/cgltf.h > $(OUT)/licenses/cgltf.txt
+	cp README.md $(OUT)/README.md
+	tar -czf Second-Shift-linux-x86_64.tar.gz -C $(OUT) second-shift README.md licenses assets/ui/FONT-LICENSE assets/audio/CREDITS.md $(sort $(DATA:$(OUT)/%=%))
+
+.PHONY: physics-check
+$(OUT)/physics-check: $(OUT)/physics_check.o $(OUT)/fragments.o $(OUT)/game-gibs.o $(SDK)/libfieldwork.a
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+physics-check: $(OUT)/physics-check
+	./$(OUT)/physics-check
+
+.PHONY: impacts impact-video
+impacts: $(OUT)/check
+	mkdir -p $(OUT)/impacts
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --impacts
+	$(MAKE) impact-video OUT="$(OUT)"
+impact-video:
+	@test -f $(OUT)/impacts/0491.png || { echo "Incomplete impact capture"; exit 1; }
+	mkdir -p examples
+	ffmpeg -loglevel error -y -framerate 60 -i $(OUT)/impacts/%04d.png -vf "setpts='if(lt(N,72),N,72+2*(N-72))',fps=60" -an -c:v libx264 -crf 17 -pix_fmt yuv420p -movflags +faststart examples/burrling-physics.mp4
+
+.PHONY: colliders
+colliders: $(OUT)/check
+	mkdir -p $(OUT)/colliders
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --collider-sheet
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --colliders
+	python3 art/collider_reel.py "$(OUT)"

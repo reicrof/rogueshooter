@@ -1,0 +1,48 @@
+{
+  "id": "sidearm",
+  "inputs": ["damage","fire_rate","precision","capacity"],
+  "stats": {
+    "rounds": ["capacity",[8,14,20,26,32,38]],
+    "damage": ["damage",[10,15,20,25,30,35]],
+    "spread": ["precision",[5,4.2,3.4,2.6,1.8,1]],
+    "use_ticks": ["fire_rate",[20,13,10,8,7,6]]
+  },
+  "shape": {
+    "length": ["precision",[0,0.076,0.15,0.241,0.355,0.491]],
+    "bulk": ["damage",[0,0.007,0.014,0.021,0.028,0.035]],
+    "depth": ["capacity",[0,0.032,0.065,0.107,0.151,0.19]],
+    "ribs": ["fire_rate",[0,1,2,3,4,5]]
+  },
+  "forms": [
+    {"id": "support","min": {"fire_rate": 4,"capacity": 4},"action": "sustain","set": {"brace": 1,"belt": 1}},
+    {"id": "marksman","min": {"precision": 4,"damage": 3},"action": "single","set": {"brace": 1,"glass": 1}},
+    {"id": "rifle","min": {"fire_rate": 3,"precision": 2},"action": "sustain","set": {"brace": 0.92,"glass": 0.56}},
+    {"id": "compact","min": {"fire_rate": 3},"action": "sustain","set": {"brace": 0.58}},
+    {"id": "heavy","min": {"damage": 4},"action": "single"},
+    {"id": "pistol","action": "single"}
+  ],
+  "motions": {
+    "single": {"kick": [0,1,0.32,0.06,0]},
+    "sustain": {"kick": [0,1,0.32,0.06,0]}
+  },
+  "palette": {
+    "metal": [0.135,0.17,0.19],
+    "trim": [0.43,0.49,0.5],
+    "wood": [0.3,0.117,0.04],
+    "brass": [0.76,0.46,0.14],
+    "rubber": [0.044,0.052,0.055]
+  },
+  "parts": {
+    "grip": {},
+    "body": {"parent": "grip","at": [0,0,-0.074],"size": [0.088,0.104,0.227],"material": "metal","by": {"kick": {"at": [0,0.01,-0.032],"pitch": 5}}},
+    "handle": {"parent": "body","at": [0,-0.027,0.078],"pitch": -106,"size": [0.07,0.091,0.17],"material": "wood"},
+    "barrel": {"parent": "body","end": true,"at": [0,0.024,0],"size": [0.042,0.042,0.116],"material": "trim","by": {"length": {"size": [0,0,1]},"bulk": {"size": [1,1,0]}}},
+    "muzzle": {"parent": "barrel","end": true},
+    "stock": {"parent": "body","at": [0,-0.011,0],"size": [0.074,0.098,0.116],"pitch": -174,"show": 0,"material": "wood","by": {"brace": {"show": 1,"size": [0,0,0.266]}}},
+    "pad": {"parent": "stock","end": true,"size": [0.092,0.18,0.035],"material": "rubber"},
+    "optic": {"parent": "body","at": [0,0.077,0.068],"size": [0.055,0.053,0.144],"material": "rubber","show": 0,"by": {"glass": {"show": 1}}},
+    "magazine": {"parent": "body","at": [0,-0.043,0.167],"pitch": -78,"size": [0.068,0.078,0.089],"material": "metal","by": {"depth": {"size": [0,0,1]},"belt": {"size": [0.104,0.028,0]}}},
+    "foot": {"parent": "magazine","end": true,"size": [0.084,0.103,0.026],"material": "rubber","by": {"belt": {"size": [0.104,0.028,0]}}},
+    "fins": {"parent": "barrel","at": [0,0,0.01],"size": [0.058,0.067,0.009],"material": "metal","repeat": {"channel": "ribs","count": 5,"step": [0,0,0.02]},"by": {"bulk": {"size": [1,1,0]}}}
+  }
+}

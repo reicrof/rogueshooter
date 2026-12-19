@@ -1,0 +1,606 @@
+#include "station.h"
+#include "readback.h"
+#include <string.h>
+
+typedef struct
+{
+   Station station;
+   unsigned frame, step, detour;
+   bool gallery, walking, shooting, tour, services, record;
+   fw_post_shader_t copy;
+   unsigned capture_target;
+} Run;
+
+typedef struct
+{
+   const char *name;
+   fw_vec3_t eye;
+   float yaw, pitch;
+} View;
+static const View views[] = {
+    {"approach", {0, 1.51, 9.35}, 0, -.055f},
+    {"towers", {-2.64, 1.54, -3.52}, 1.017f, .224f},
+    {"canteen", {-5.11, 1.5, -9.59}, -.882f, -.152f},
+    {"line", {-1.54, 1.58, -10.32}, -.12f, .241f},
+    {"turbines", {-7.12, 1.53, -24.332}, .547f, -.175f},
+    {"pit", {.52, -.51, -29.16}, .21f, .107f},
+    {"quay", {0, 1.52, -47.85}, .12f, .248f},
+    {"exit", {.86, 1.52, -62.17}, .077f, .031f},
+    {"reverse", {.23, 1.52, -5.61}, 3.14159f, .038f},
+    {"crossing", {-.77, 1.52, 4.56}, -.66f, .126f},
+    {"dispatch", {9.31, 4.53, -10.49}, -2.499f, -.092f},
+    {"inspection", {1.323, 1.554, -5.305}, -.854f, .056f},
+};
+enum
+{
+   SHOT = 84
+};
+typedef struct
+{
+   fw_vec3_t first, last;
+   float yaw0, yaw1, pitch0, pitch1;
+   unsigned tick;
+} Shot;
+static const Shot tour[] = {
+    {{-.45f, 1.81f, 12.1f}, {.43f, 1.54f, 5.3f}, .041f, -.063f, .094f, .038f, 21},
+    {{-1.1f, 1.44f, -2.89f}, {-.12f, 1.76f, -5.52f}, .91f, 1.22f, .18f, .245f, 174},
+    {{9.36f, 4.47f, -10.39f}, {8.31f, 4.37f, -10.35f}, -2.29f, -2.654f, -.05f, -.16f, 346},
+    {{-4.82f, 1.45f, -9.72f}, {-6.81f, 1.28f, -10.64f}, -.922f, -.34f, -.128f, -.171f, 520},
+    {{-7.12f, 1.74f, -23.14f}, {-7.15f, 1.43f, -29.81f}, .48f, .967f, -.139f, -.168f, 690},
+    {{-.65f, 1.58f, -48.02f}, {.526f, 1.93f, -53.92f}, .15f, -.051f, .234f, .303f, 858},
+    {{-.362f, 1.61f, -61.51f}, {.92f, 1.941f, -66.113f}, .18f, -.228f, .132f, .124f, 1545}};
+static bool init_tour(fw_game_t *g)
+{
+   Run *s = g->state;
+   s->tour = true;
+   const char *resume = SDL_getenv("SHIFT_FIRST_FRAME");
+   if (resume)
+   {
+      unsigned first = (unsigned)atoi(resume);
+      if (first >= SDL_arraysize(tour) * SHOT)
+         return false;
+      s->frame = first;
+   }
+   if (!station_module().init(g))
+      return false;
+   return fw_window_capture(g->window, false);
+}
+static void set_time(fw_game_t *g, bool paused)
+{
+   (void)paused;
+   Run *s = g->state;
+   // Keep combat on hold and advance the train and cloud clock at 30 fps.
+   s->station.shift.relay.encounter->run.time.game_ticks = tour[s->frame / SHOT].tick + 2 * (s->frame % SHOT);
+}
+
+static fw_camera_t camera(const fw_game_t *g, float alpha)
+{
+   Run *s = g->state;
+   if (s->tour)
+   {
+      const Shot *shot = &tour[s->frame / SHOT];
+      float t = (s->frame % SHOT) / (float)(SHOT - 1);
+      t = t * (.55f + 1.35f * t - .9f * t * t);
+      return (fw_camera_t){
+          .eye = fw_lerp(shot->first, shot->last, t),
+          .yaw = shot->yaw0 + (shot->yaw1 - shot->yaw0) * t,
+          .pitch = shot->pitch0 + (shot->pitch1 - shot->pitch0) * t,
+          .vertical_fov = 1.06f};
+   }
+   if (!s->frame)
+      return relay_camera(g, alpha);
+   View v = views[s->frame];
+   return (fw_camera_t){.eye = v.eye, .yaw = v.yaw, .pitch = v.pitch};
+}
+static void overlay(fw_game_t *g, const fw_view_t *v, const fw_scene_draw_t *scene, fw_frame_overlay_t *out)
+{
+   Run *s = g->state;
+   if (!s->copy)
+      s->copy = fw_renderer_load_post_shader(g->renderer, "copy.frag", 0);
+   CHECK(s->copy);
+   station_module().overlay(g, v, scene, out);
+   unsigned count = out->post.count;
+   CHECK((count == 2 || count == 3) && out->parts.count > 0);
+   if (s->tour)
+   {
+      out->ui = NULL;
+      out->parts = (fw_parts_t){0};
+   }
+   fw_post_pass_t *p = fw_alloc_push_struct_array(g->frame, fw_post_pass_t, count + 1);
+   memcpy(p, out->post.passes, sizeof(*p) * count);
+   p[count] = (fw_post_pass_t){s->copy, NULL};
+   out->post = (fw_post_chain_t){p, count + 1};
+   s->capture_target = count % 2;
+}
+static void presented(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *s = g->state;
+   char path[80];
+   if (s->tour)
+   {
+      snprintf(path, sizeof path, "reel/%04u.png", s->frame);
+      CHECK(readback(g->renderer, info, 0, path));
+      if (++s->frame == SDL_arraysize(tour) * SHOT)
+         fw_game_exit(g, 0);
+      return;
+   }
+   snprintf(path, sizeof path, "%s.png", views[s->frame].name);
+   CHECK(info.width && info.height);
+   printf("%s %u parts\n", path, info.parts_visible);
+   CHECK(readback(g->renderer, info, 0, path));
+   if (++s->frame == SDL_arraysize(views))
+   {
+      puts("PASS 12 perspectives on Second Shift");
+      fw_game_exit(g, 0);
+   }
+}
+// Drive the actual Relay event handlers. No teleports, damage, unlocks or
+// scripted contacts. Follow the route until a visible Inspector interrupts it.
+static void key(SDL_Scancode code, bool down)
+{
+   SDL_Event e = {0};
+   e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+   e.key.scancode = code;
+   e.key.down = down;
+   SDL_PushEvent(&e);
+}
+
+static void press(SDL_Scancode code)
+{
+   key(code, true);
+   key(code, false);
+}
+
+static void drive(fw_game_t *g, fw_frame_info_t info)
+{
+   (void)info;
+   Run *test = g->state;
+   RelayEncounter *enc = test->station.shift.relay.encounter;
+   RelayRun *r = &enc->run;
+   fw_vec3_t p = fw_entity_position(g->entities, r->player);
+   if (test->frame++ % 180 == 0 || test->frame > 2900)
+   {
+      printf(
+          "%u  %s phase %d   %.2f %.2f %.2f  %u left hits %u/%u, HP %d, detour %u\n",
+          test->frame,
+          r->room->name,
+          r->phase,
+          p.x,
+          p.y,
+          p.z,
+          r->room->living,
+          r->hits,
+          r->shots,
+          r->health,
+          test->detour);
+      fflush(stdout);
+   }
+   CHECK(test->frame < 2900);
+   if (test->services && r->phase == DOWN)
+   {
+      CHECK(test->station.shift.phone == CALL_PLACED && r->upgrade == OVERCHARGE);
+      press(SDL_SCANCODE_E);
+      return;
+   }
+   CHECK(r->phase != DOWN);
+   if (test->services && test->station.shift.phone == CALL_USED)
+   {
+      CHECK(r->health == 100 && r->upgrade == OVERCHARGE);
+      CHECK(hypotf(p.x - 3.21f, p.z + 2.1f) < .2f && !enc->level.start->living);
+      puts("PASS  Night Call, ticket repair and return with the upgrade intact");
+      fw_game_exit(g, 0);
+      return;
+   }
+   if (r->phase == ESCAPED)
+   {
+      CHECK(r->room == enc->level.exit && r->upgrade && r->hits && enc->level.room_count == 3);
+      for (unsigned j = 0; j < enc->level.room_count; ++j)
+         CHECK(enc->level.rooms[j].visited && !enc->level.rooms[j].living);
+      printf(
+          "PASS  %u ticks, %u hits, %u shots. Escaped via %s.\n",
+          test->frame,
+          r->hits,
+          r->shots,
+          test->gallery ? "gallery" : "lower floor");
+      fw_game_exit(g, 0);
+      return;
+   }
+   if (r->phase == FIT_CORE)
+   {
+      SDL_Scancode k = test->gallery ? SDL_SCANCODE_RIGHT : SDL_SCANCODE_LEFT;
+      key(k, true);
+      key(k, false);
+      return;
+   }
+   const float side = test->gallery ? -7.29f : 0;
+   const float route[][2] = {
+       {0, 3},
+       {0, 11},
+       {1.31, 14},
+       {3.38, 14.22},
+       {0, 15.06},
+       {0, 20.13},
+       {side, 20.18},
+       {side, 30},
+       {side, 43.76},
+       {0, 43.997},
+       {0, 51.1},
+       {1.38, 58.55},
+       {3, 64.48}};
+   unsigned next = test->step;
+   if (next >= SDL_arraysize(route))
+      return;
+   float dx = route[next][0] - p.x, dz = -route[next][1] - p.z;
+   // Take two real hits before clearing the platform. Visit both counters,
+   // then let the hall guards knock the player down to verify Night Call.
+   bool errand = test->services && next == 1 && test->detour < 4;
+   if (errand)
+   {
+      const float stops[][2] = {{3.21f, 2.32f}, {-5.12f, 4.06f}, {0, 4.1f}, {0, 5.7f}};
+      dx = stops[test->detour][0] - p.x;
+      dz = -stops[test->detour][1] - p.z;
+      if (hypotf(dx, dz) < .15f)
+      {
+         if (test->detour == 0 && test->station.shift.phone == IDLE_PHONE)
+            press(SDL_SCANCODE_E);
+         else if (test->detour == 1 && r->health < 100)
+         {
+            if (test->station.shift.tickets)
+               press(SDL_SCANCODE_E);
+         }
+         else
+         {
+            if (test->detour == 2)
+               CHECK(r->health == 100 && test->station.shift.tickets < 2);
+            ++test->detour;
+         }
+      }
+   }
+   const float stations[][2] = {
+       {0, 5.26},
+       {4.61, 5.25},
+       {10.318, 5.25},
+       {10.31, 8.691},
+       {8.71, 9.534},
+       {10.32, 8.007},
+       {10.31, 5.2},
+       {4.261, 5.262},
+       {0, 5.26},
+       {0, 10.838},
+       {-6.73, 10.95},
+       {0, 10.86}};
+   if (test->gallery && next == 1 && test->detour < SDL_arraysize(stations))
+   {
+      dx = stations[test->detour][0] - p.x;
+      dz = -stations[test->detour][1] - p.z;
+      if (hypotf(dx, dz) < .138f)
+      {
+         if (test->detour == 4)
+            CHECK(p.y > 3.7f);
+         ++test->detour;
+      }
+   }
+   bool walk = hypotf(dx, dz) > .12f;
+   if (!walk && !errand && !(test->gallery && next == 1 && test->detour < SDL_arraysize(stations)) &&
+       !(next == 2 && r->phase == FIGHT) && !(next == 3 && !r->upgrade) && !(next == 9 && r->phase == FIGHT))
+      ++test->step;
+   float yaw = atan2f(dx, -dz), pitch = -.053f;
+   float closest = 58;
+   bool shoot = false;
+   bool wait_for_hit = test->services && ((test->detour < 2 && !r->shots && r->health > 60) || r->upgrade);
+   if (test->services && r->room != enc->level.start)
+      walk = false;
+   for (unsigned i = 0; i < enc->level.warden_count; ++i)
+   {
+      if (wait_for_hit)
+         break;
+      const Warden *w = &enc->level.wardens[i];
+      if (w->room != r->room || w->health <= 0)
+         continue;
+      fw_camera_t cam = relay_camera(g, 1);
+      fw_vec3_t d = fw_sub(fw_entity_position(g->entities, w->id), cam.eye);
+      float dist = hypotf(d.x, d.z);
+      if (dist >= closest)
+         continue;
+      cam.yaw = atan2f(d.x, -d.z);
+      cam.pitch = atan2f(d.y, dist);
+      fw_alloc_tmp_t temp = fw_alloc_tmp_begin(g->frame);
+      fw_view_t v = fw_game_view(g, cam);
+      fw_scene_draw_t scene = fw_game_build_scene(g, &v, 1);
+      fw_entity_id_t hit = relay_aim(g, &v, &scene);
+      fw_alloc_tmp_end(&temp);
+      if (hit.value != w->id.value)
+         continue;
+      yaw = cam.yaw;
+      pitch = cam.pitch;
+      closest = dist;
+      shoot = true;
+      walk = false;
+   }
+   SDL_Event e = {0};
+   e.type = SDL_EVENT_MOUSE_MOTION;
+   e.motion.xrel = remainderf(yaw - r->yaw, 6.283185f) / .0023f;
+   e.motion.yrel = (r->pitch - pitch) / .0023f;
+   SDL_PushEvent(&e);
+   if (test->walking != walk)
+      key(SDL_SCANCODE_W, walk);
+   if (test->shooting != shoot)
+   {
+      e = (SDL_Event){0};
+      e.type = shoot ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+      e.button.button = SDL_BUTTON_LEFT;
+      e.button.down = shoot;
+      SDL_PushEvent(&e);
+   }
+   test->walking = walk;
+   test->shooting = shoot;
+}
+
+// First shot uses the normal player view. Then restart during the burst
+// and film all four hits through the same picking and simulation callbacks.
+enum
+{
+   OPENING = 72,
+   CLOSEUP = 105
+};
+static fw_camera_t impact_camera(const fw_game_t *g, float alpha)
+{
+   const Run *test = g->state;
+   if (test->frame < OPENING)
+      return relay_camera(g, alpha);
+   static const struct
+   {
+      fw_vec3_t eye, at;
+   } views[] = {
+       {{-.88f, .68f, 8.23f}, {-.43f, .23f, 6.18f}},
+       {{-5.35f, 1.68f, -11.47f}, {-6.05f, 1.08f, -13.81f}},
+       {{-9.34f, .78f, -23.62f}, {-11.28f, .22f, -24.94f}},
+       {{.95f, 1.06f, -51.68f}, {.31f, .24f, -53.8f}}};
+   unsigned i = (test->frame - OPENING) / CLOSEUP;
+   fw_vec3_t d = fw_sub(views[i].at, views[i].eye);
+   return (fw_camera_t){
+       .eye = views[i].eye, .yaw = atan2f(d.x, -d.z), .pitch = atan2f(d.y, hypotf(d.x, d.z)), .vertical_fov = .76f};
+}
+
+static bool record_impacts(fw_game_t *g)
+{
+   ((Run *)g->state)->record = true;
+   return station_module().init(g);
+}
+
+static bool record_colliders(fw_game_t *g)
+{
+   if (!record_impacts(g))
+      return false;
+   station_module().event(g, &(fw_game_event_t){.type = FW_GAME_KEY_DOWN, .key = FW_KEY_B, .action = -1});
+   return ((Run *)g->state)->station.show_colliders;
+}
+
+static void impact_frame(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   RelayRun *r = &test->station.shift.relay.encounter->run;
+   bool opening = test->frame < OPENING;
+   unsigned i = opening ? 0 : (test->frame - OPENING) / CLOSEUP;
+   unsigned frame = opening ? test->frame : (test->frame - OPENING) % CLOSEUP;
+   Burrling *b = &test->station.habitat->animals[i];
+   if (test->record)
+   {
+      char path[80];
+      bool wires = test->station.show_colliders;
+      snprintf(path, sizeof path, "%s/%04u.png", wires ? "colliders" : "impacts", test->frame);
+      CHECK(readback(g->renderer, info, test->capture_target, path));
+   }
+   if (!test->record && opening)
+   {
+      // Exercise the real keyboard binding before the shot and during flight.
+      if (frame == 7 || frame == 52)
+         press(SDL_SCANCODE_B);
+      if (frame == 10 || frame == 55)
+         CHECK(test->station.show_colliders == (frame == 10));
+   }
+   if (opening && frame < 26)
+   {
+      fw_vec3_t d = fw_sub(fw_vec3(-.43f, .23f, 6.18f), relay_camera(g, 1).eye);
+      float t = frame / 25.f;
+      t *= t * (3 - 2 * t);
+      r->yaw = atan2f(d.x, -d.z) * t;
+      r->pitch = atan2f(d.y, hypotf(d.x, d.z)) * t;
+   }
+   if (frame == (opening ? 31u : 17u))
+   {
+      CHECK(relay_sample_target(g, 1).value == b->id.value);
+      SDL_Event press = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN};
+      press.button.button = SDL_BUTTON_LEFT;
+      press.button.down = true;
+      SDL_PushEvent(&press);
+      press.type = SDL_EVENT_MOUSE_BUTTON_UP;
+      press.button.down = false;
+      SDL_PushEvent(&press);
+   }
+   if (frame == 51)
+   {
+      CHECK(!test->station.show_colliders || test->capture_target == 1);
+      CHECK(b->released && b->burst.tick > 0 && r->hits == i + 1 && r->shots == r->hits);
+      CHECK(r->room->living == 2 && test->station.shift.tickets == 0);
+      CHECK(!fw_entity_lookup(g->entities, b->id).object);
+      printf("Impact %u: %u physics steps, %u visible parts\n", i, b->burst.tick, info.parts_visible);
+   }
+   if (!opening && frame == CLOSEUP - 1)
+   {
+      unsigned below = 0, on_panel = 0;
+      for (unsigned j = 0; j < GIB_PIECES; j++)
+      {
+         const Gib *p = b->burst.pieces + j;
+         below += j < GIB_COUNT && p->pose.origin.y < .4f;
+         on_panel += p->mesh == GIB_STAIN && p->pose.y.x > .99f && fabsf(p->pose.origin.x + 11.6515f) < .003f;
+      }
+      if (i == 1)
+         CHECK(below > 0);
+      if (i == 2)
+         CHECK(on_panel > 0);
+   }
+   if (opening && frame == OPENING - 1)
+   {
+      station_module().event(g, &(fw_game_event_t){.type = FW_GAME_KEY_DOWN, .action = PAUSE});
+      unsigned frozen = b->burst.tick;
+      station_module().fixed_update(g, fw_game_paused(g));
+      CHECK(b->burst.tick == frozen);
+      station_module().event(g, &(fw_game_event_t){.type = FW_GAME_KEY_DOWN, .action = RESTART});
+      CHECK(!b->struck && !b->released && b->burst.tick == 0 && !r->shots);
+      test->tour = true;
+   }
+   if (++test->frame == OPENING + BURRLINGS * CLOSEUP)
+   {
+      CHECK(test->station.habitat->animals[0].burst.tick == 2 * GIB_HZ);
+      puts("PASS  Carbine hits, pause, mid-burst restart, all four variants, progression unchanged");
+      fw_game_exit(g, 0);
+   }
+}
+
+// Separate the pieces at release in an orthographic view. Keep the same
+// scale for every mesh, and measure the live collision shapes in centimetres.
+static fw_camera_t sheet_camera(const fw_game_t *g, float alpha)
+{
+   (void)g;
+   (void)alpha;
+   return (fw_camera_t){.eye = {0, 4, 8}, .pitch = -.29f, .ortho_height = 1.38f};
+}
+
+static const unsigned sheet_order[GIB_COUNT] = {7, 2, 8, 0, 3, 5, 1, 4, 6};
+
+static void arrange(fw_game_t *g)
+{
+   Run *test = g->state;
+   Habitat *h = test->station.habitat;
+   fragments_clear(h->physics);
+   GibBurst *b = &h->animals[test->frame].burst;
+   const float yaw = .54f;
+   gibs_spawn(b, test->frame, fw_vec3(0, 0, 0), yaw, 0, fw_vec3(0, 0, 0), 1);
+   fw_view_t view = fw_game_play_view(g, 1);
+   fw_vec3_t center = fw_add(view.camera.eye, fw_scale(view.forward, 2));
+   for (int k = 0; k < GIB_COUNT; k++)
+   {
+      float x = (k % 3 - 1) * view.half_width * (2.f / 3);
+      float y = (1 - k / 3 + .108f) * view.half_height * (2.f / 3);
+      b->pieces[sheet_order[k]].pose.origin = fw_add(center, fw_add(fw_scale(view.right, x), fw_scale(view.up, y)));
+   }
+   fragments_release(h->physics, b, yaw);
+}
+
+static bool start_sheet(fw_game_t *g)
+{
+   if (!record_colliders(g))
+      return false;
+   ((Run *)g->state)->tour = true;
+   arrange(g);
+   return fw_window_capture(g->window, false);
+}
+
+static void sheet_scene(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
+{
+   const Run *test = ctx->state;
+   const Station *s = &test->station;
+   const GibBurst *b = &s->habitat->animals[test->frame].burst;
+   static const fw_environment_t env = {.atmosphere_tint = {.096f, .211f, .266f}};
+   scene->environment = &env;
+   fw_part_batch_t *parts = fw_alloc_push_struct_array(ctx->frame, fw_part_batch_t, GIB_COUNT);
+   for (unsigned i = 0; i < GIB_COUNT; i++)
+      parts[i] = (fw_part_batch_t){.part = s->parts[test->frame][i], .poses = &b->pieces[i].pose, .count = 1};
+   scene->parts = (fw_parts_t){parts, GIB_COUNT};
+}
+
+static void sheet_frame(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Habitat *h = test->station.habitat;
+   char path[80];
+   snprintf(path, sizeof path, "colliders/sheet%u.png", test->frame);
+   CHECK(test->capture_target == 1 && readback(g->renderer, info, test->capture_target, path));
+   snprintf(path, sizeof path, "colliders/sheet%u.txt", test->frame);
+   FILE *f = fopen(path, "w");
+   CHECK(f);
+   for (unsigned k = 0; k < GIB_COUNT; k++)
+   {
+      unsigned i = sheet_order[k];
+      FragmentCollider c;
+      CHECK(fragment_collider(h->physics, &h->animals[test->frame].burst, i, &c));
+      fw_vec3_t size = fw_scale(c.half_size, 200);
+      fprintf(f, "%s %s %.1f %.1f %.1f\n", gib_names[i], c.sphere ? "sphere" : "box", size.x, size.y, size.z);
+   }
+   CHECK(!fclose(f));
+   if (++test->frame == BURRLINGS)
+      fw_game_exit(g, 0);
+   else
+      arrange(g);
+}
+
+static bool upper(fw_game_t *g)
+{
+   ((Run *)g->state)->gallery = true;
+   return station_module().init(g);
+}
+static bool services(fw_game_t *g)
+{
+   ((Run *)g->state)->services = true;
+   return station_module().init(g);
+}
+int main(int argc, char **argv)
+{
+   RelayOptions options = {.seed = 1219, .map_path = SHIFT_MAP};
+   bool stock = argc > 1 && !strcmp(argv[1], "--stock");
+   fw_game_config_t cfg = stock ? relay_config() : shift_config();
+   cfg.fixed_frame = true;
+   cfg.immediate_present = true;
+   cfg.input.file = NULL;
+   fw_game_module_t m = station_module();
+   m.state_size = sizeof(Run);
+   m.camera = camera;
+   m.overlay = overlay;
+   m.presented = presented;
+   if (argc > 1 && !strcmp(argv[1], "--collider-sheet"))
+   {
+      cfg.width = 1440;
+      cfg.height = 1080;
+      m.init = start_sheet;
+      m.fixed_update = NULL;
+      m.event = NULL;
+      m.camera = sheet_camera;
+      m.build_scene = sheet_scene;
+      m.presented = sheet_frame;
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--tour"))
+   {
+      m.init = init_tour;
+      m.event = NULL;
+      m.fixed_update = set_time;
+   }
+   else if (
+       argc > 1 && (!strcmp(argv[1], "--gibs") || !strcmp(argv[1], "--impacts") || !strcmp(argv[1], "--colliders")))
+   {
+      if (!strcmp(argv[1], "--colliders"))
+         m.init = record_colliders;
+      else if (!strcmp(argv[1], "--impacts"))
+         m.init = record_impacts;
+      else
+      {
+         cfg.width = 512;
+         cfg.height = 288;
+      }
+      m.camera = impact_camera;
+      m.presented = impact_frame;
+   }
+   else if (argc > 1)
+   {
+      cfg.width = 512;
+      cfg.height = 288;
+      m = stock ? relay_module : station_module();
+      m.state_size = sizeof(Run);
+      m.presented = drive;
+      if (!strcmp(argv[1], "--upper"))
+         m.init = upper;
+      if (!strcmp(argv[1], "--services"))
+         m.init = services;
+   }
+   return fw_game_run(&cfg, &m, &options);
+}

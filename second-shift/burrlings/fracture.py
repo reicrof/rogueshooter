@@ -1,0 +1,208 @@
+"""Separate the posed creature at the handoff into rigid, centered GLB parts."""
+from collections import Counter,defaultdict
+from mathutils import Vector
+from mathutils.geometry import delaunay_2d_cdt
+from math import sin,cos,tau
+import bpy
+
+
+def group(bone):
+    if bone in ('Eye','Slit'):return 'Eye'
+    if bone in ('Brow','Lid') or bone.startswith(('Petal','Mid','Hind')):return 'Husk'
+    if bone.startswith('Bud'):return 'Crown'+bone[-1]
+    for suffix in ('Hip','Knee','Toe'):
+        if bone.endswith(suffix):return bone[:-len(suffix)]
+    return bone
+
+
+def split(poly,axis,offset):
+    """Clip the two halves of a polygon against a fracture plane."""
+    sides=[[],[]]
+    for a,b in zip(poly[-1:]+poly[:-1],poly):
+        da=a[axis]-offset
+        db=b[axis]-offset
+        if (da<0)!=(db<0):
+            cross=a.lerp(b,da/(da-db))
+            cross[axis]=offset
+            for side in sides:side.append(cross)
+        sides[int(db>=0)].append(b)
+    return sides
+
+
+def seal_husk(pieces,center):
+    """Triangulate the shared cut in YZ once, including overlapping layers."""
+    points=[]
+    indices={}
+    edges=set()
+    def index(p):
+        key=round(p.y,6),round(p.z,6)
+        if key not in indices:
+            indices[key]=len(points)
+            points.append(Vector((p.y,p.z)))
+        return indices[key]
+
+    for poly,_,_ in pieces['Husk0']:
+        for a,b in zip(poly[-1:]+poly[:-1],poly):
+            if a.x==b.x==center.x:
+                u,v=index(a),index(b)
+                if u!=v:edges.add(tuple(sorted((u,v))))
+
+    # The shell and petals form loops. Only the two open eyelid strips
+    # need closing back to the heart. Intersections become shared edges,
+    # so even where several loops cover a region it gets just one face.
+    degree=Counter(i for edge in edges for i in edge)
+    heart=index(center)
+    edges.update((i,heart) for i,n in degree.items() if n==1 and i!=heart)
+    verts,_,triangles,*_=delaunay_2d_cdt(points,sorted(edges),[],1,1e-7)
+    assert triangles, 'Missing husk cross-section'
+    for tri in triangles:
+        face=[Vector((center.x,*verts[i])) for i in tri]
+        slot=6 if sum(p.z for p in face)<3*center.z else 5
+        # CCW in YZ faces +X, out of the negative half.
+        pieces['Husk0'].append((face,slot,False))
+        pieces['Husk1'].append((face[::-1],slot,False))
+
+
+# Shadow, stain, body, lit edge, highlight. Keep the same hue in the
+# airborne spray and floor marks, but darken what has already landed.
+COLORS={
+    'Briar':'843213 bb4b10 ed7912 ffb716 ffea88',
+    'Ripsaw':'650a21 a4111c de1d16 ff4320 ff9f61',
+    'Hoarfrost':'0c465b 0c789a 0daecc 32eaff b8ffff',
+    'Nightbloom':'660e39 9e0b4d dc1263 ff418c ffabc7'}
+EFFECTS=['Blood','Spark','Spurt','Stain']
+
+
+def paint(name):
+    colors=COLORS[name].split()
+    img=bpy.data.images.new(name+' blood',width=256,height=8,alpha=False)
+    pixels=[]
+    for slot in range(16):
+        c=colors[min(4,slot)]
+        pixels+=([int(c[i:i+2],16)/255 for i in (0,2,4)]+[1.])*16
+    img.pixels[:]=pixels*8
+    img.pack()
+    mat=bpy.data.materials.new('Blood')
+    mat.use_nodes=True
+    bs=mat.node_tree.nodes['Principled BSDF']
+    tex=mat.node_tree.nodes.new('ShaderNodeTexImage')
+    tex.image=img
+    tex.interpolation='Closest'
+    mat.node_tree.links.new(tex.outputs['Color'],bs.inputs['Base Color'])
+    bs.inputs['Roughness'].default_value=.714
+    return mat
+
+
+def liquid(pieces):
+    # Local +Z becomes +Y in Fieldwork. A swollen head tapers into a
+    # broken filament. All instances are oriented along the velocity.
+    for name,rings in [('Blood',[(-1,.025),(.21,1),(.79,.66),(1,.01)]),
+                       ('Spurt',[(-1,.024),(-.68,.29),(-.35,.16),(.22,.69),(.59,1),(.9,.62),(1,.02)]),
+                       ('Spark',[(-1,.001),(.67,.84),(1,.001)])]:
+        steps=7
+        for i,(z,r) in enumerate(rings):
+            offset=.33*sin(z*6) if name=='Spurt' else 0
+            row=[Vector((r*cos(tau*j/steps)+offset,r*sin(tau*j/steps),z)) for j in range(steps)]
+            if i:
+                for j in range(steps):
+                    col=4 if name=='Spark' else (4 if i==len(rings)-1 else 3 if j%3 else 2)
+                    pieces[name].append(([prev[j-1],prev[j],row[j],row[j-1]],col,True))
+            prev=row
+    # Thin pools have a ragged meniscus and a few satellite specks.
+    def stain(x,y,r,count):
+        for j in range(count):
+            def edge(q,f,h):
+                a=tau*q/count
+                radius=r*f*(.82+.1*sin(5*a)+.34*max(0,cos(7*a))**8)
+                return Vector((x+cos(a)*radius,y+sin(a)*radius,h))
+            u=edge(j,.87,.18);v=edge(j+1,.87,.18)
+            pieces['Stain'].append(([Vector((x,y,.22)),u,v],1 if count<10 else 2,False))
+            pieces['Stain'].append(([u,edge(j,1,0),edge(j+1,1,0),v],0,False))
+    stain(0,0,.86,32)
+    for pt in [(.93,.24,.105),(-.62,-.785,.134),(.46,.87,.069),(.17,-.933,.06)]:
+        stain(*pt,7)
+
+
+def fracture(folder,source):
+    rig=source.parent
+    action=rig.animation_data.action
+    rig.animation_data.action=bpy.data.actions['Burst']
+    bpy.context.scene.frame_set(4)
+    posed=source.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    pieces=defaultdict(list)
+    # Split all shell layers on the same plane before sealing the cut.
+    center=Vector((0,0,.096))
+    uv=posed.uv_layers.active.data
+    groups=[group(source.vertex_groups[max(v.groups,key=lambda w:w.weight).group].name)
+            for v in source.data.vertices]
+    for face in posed.polygons:
+        points=[posed.vertices[i].co.copy() for i in face.vertices]
+        slot=int(uv[face.loop_start].uv.x*16)
+        part=groups[face.vertices[0]]
+        if part!='Husk':
+            pieces[part].append((points,slot,face.use_smooth))
+            continue
+        for p in points:
+            if abs(p.x-center.x)<1e-7:p.x=center.x
+        for i,half in enumerate(split(points,0,center.x)):
+            if len(half)>=3 and any(p.x!=center.x for p in half):
+                pieces['Husk'+str(i)].append((half,slot,face.use_smooth))
+
+    seal_husk(pieces,center)
+    assert len(pieces)==9, list(pieces)
+    liquid(pieces)
+    fluid=paint(source.name)
+    mat=source.data.materials[0].copy()
+    mat.name='Burrling debris'
+    mat.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value=.713
+    bpy.ops.object.select_all(action='DESELECT')
+    objects=[]
+    for name,polys in sorted(pieces.items()):
+        coords=[];indices={};faces=[];colors=[]
+        for points,slot,smooth in polys:
+            row=[]
+            for p in points:
+                key=tuple(round(x,7) for x in p)
+                if key not in indices:
+                    indices[key]=len(coords)
+                    coords.append(p)
+                row.append(indices[key])
+            row=list(dict.fromkeys(row))
+            if len(row)>=3:
+                faces.append(row)
+                colors.append((slot,smooth))
+        lo=Vector(min(p[i] for p in coords) for i in range(3))
+        hi=Vector(max(p[i] for p in coords) for i in range(3))
+        pivot=(lo+hi)*.5 if name not in EFFECTS else Vector((0,0,0))
+        mesh=bpy.data.meshes.new(name)
+        mesh.from_pydata([v-pivot for v in coords],[],faces)
+        mesh.materials.append(fluid if name in EFFECTS else mat)
+        tex=mesh.uv_layers.new(name='Palette').data
+        for f,(slot,smooth) in zip(mesh.polygons,colors):
+            f.use_smooth=smooth
+            for idx in f.loop_indices:tex[idx].uv=((slot+.5)/16,.5)
+        mesh.update()
+        obj=bpy.data.objects.new(name,mesh)
+        bpy.context.collection.objects.link(obj)
+        obj.location=pivot
+        # Hide the reusable unit-size effect shapes when opened as a kit.
+        # The runtime sets scale per instance.
+        if name in EFFECTS:obj.scale=(.000001,)*3
+        objects.append(obj)
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active=objects[0]
+    dest=folder/'gibs'
+    dest.mkdir(exist_ok=True)
+    status=bpy.ops.export_scene.gltf(filepath=str(dest/(source.name+'.glb')),export_format='GLB',
+        use_selection=True,export_yup=True,export_skins=False,export_animations=False,
+        export_morph=False,export_image_format='AUTO')
+    assert status=={'FINISHED'}
+    for obj in objects:
+        mesh=obj.data
+        bpy.data.objects.remove(obj,do_unlink=True)
+        bpy.data.meshes.remove(mesh)
+    bpy.data.materials.remove(mat)
+    bpy.data.materials.remove(fluid)
+    rig.animation_data.action=action
+    bpy.context.view_layer.objects.active=rig
+    bpy.context.scene.frame_set(0)

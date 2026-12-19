@@ -1,0 +1,47 @@
+{
+  "id": "melee",
+  "inputs": ["damage","speed","reach","stagger"],
+  "stats": {
+    "damage": ["damage",[16,22,28,34,40,46]],
+    "use_ticks": ["speed",[44,39,34,29,24,19]],
+    "reach": ["reach",[0.64,0.82,1.02,1.27,1.54,1.86]],
+    "poise": ["stagger",[8,15,22,29,36,43]]
+  },
+  "shape": {
+    "length": ["reach",[0,0.18,0.38,0.63,0.9,1.22]],
+    "width": ["damage",[0,0.009,0.018,0.027,0.036,0.045]],
+    "edge": ["stagger",[0,0.012,0.03,0.05,0.079,0.12]],
+    "grooves": ["speed",[0,1,2,3,4,5]]
+  },
+  "forms": [
+    {"id": "halberd","min": {"reach": 4,"stagger": 3},"action": "sweep","set": {"axe": 1,"pole": 1}},
+    {"id": "war_axe","min": {"stagger": 3},"action": "chop","set": {"axe": 1}},
+    {"id": "spear","min": {"reach": 3},"action": "thrust","set": {"pole": 1}},
+    {"id": "sabre","min": {"speed": 3},"action": "slash","set": {"guard": 1}},
+    {"id": "knife","action": "slash"}
+  ],
+  "motions": {
+    "sweep": {"arc": [0,0.6,-0.8,-0.35,0]},
+    "chop": {"arc": [0,1,-0.9,-0.44,0]},
+    "thrust": {"push": [0,-0.34,1,0.41,0]},
+    "slash": {"arc": [0,0.37,-0.42,-0.15,0]}
+  },
+  "palette": {
+    "metal": [0.135,0.17,0.19],
+    "trim": [0.43,0.49,0.5],
+    "wood": [0.3,0.117,0.04],
+    "brass": [0.76,0.46,0.14],
+    "rubber": [0.044,0.052,0.055]
+  },
+  "parts": {
+    "grip": {"by": {"arc": {"pitch": 59},"push": {"at": [0,0,0.37]}}},
+    "haft": {"parent": "grip","size": [0.044,0.044,0.173],"material": "wood","by": {"length": {"size": [0,0,1]}}},
+    "pommel": {"parent": "haft","pitch": 180,"size": [0.054,0.054,0.035],"material": "brass","by": {"edge": {"size": [0.4,0.4,0.5]}}},
+    "blade": {"parent": "haft","end": true,"size": [0.039,0.086,0.467],"material": "trim","by": {"width": {"size": [0.43,1,0]},"pole": {"size": [0,-0.039,0]}}},
+    "tip": {"parent": "blade","end": true},
+    "head": {"parent": "blade","at": [0,-0.043,0.204],"pitch": -73,"size": [0.077,0.183,0.173],"material": "metal","show": 0,"by": {"axe": {"show": 1},"edge": {"size": [0,0,1]}}},
+    "cut": {"parent": "head","end": true,"size": [0.044,0.289,0.041],"material": "trim"},
+    "crossguard": {"parent": "haft","end": true,"size": [0.176,0.12,0.039],"material": "brass","by": {"guard": {"size": [0.083,0.048,0]},"pole": {"show": -0.56}}},
+    "ridges": {"parent": "haft","at": [0,0,0.01],"size": [0.055,0.055,0.012],"material": "rubber","repeat": {"count": 5,"channel": "grooves","step": [0,0,0.027]}}
+  }
+}
