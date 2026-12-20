@@ -149,21 +149,21 @@ def platform():
     solid("Number board",(2.276,.68,1.5),(.16,.16,3.))
     finish(m)
 
-def payphone(m):
-    solid("Night call",(3.21,3.7,1.18),(.96,.78,2.36))
-    m.box(iron,(3.21,3.74,.73),(.28,.27,1.5))
-    m.solid(teal,(3.21,3.88,1.714),(.97,.24,1.226),.19)
-    m.box(teal,(3.21,3.61,2.283),(.979,.68,.12),(8,0,0))
-    m.box(ivory,(3.21,3.549,2.194),(.8,.079,.059))
+def payphone(m, x=3.21, y=3.7, z=0):
+    solid("Night call",(x,y,z+1.18),(.96,.78,2.36))
+    m.box(iron,(x,y+.04,z+.73),(.28,.27,1.5))
+    m.solid(teal,(x,y+.18,z+1.714),(.97,.24,1.226),.19)
+    m.box(teal,(x,y-.09,z+2.283),(.979,.68,.12),(8,0,0))
+    m.box(ivory,(x,y-.151,z+2.194),(.8,.079,.059))
     for s in [-1,1]:
-        m.box(teal,(3.21+s*.443,3.59,1.695),(.079,.433,1.117))
-    m.box(iron,(3.22,3.69,1.623),(.487,.314,.737))
-    m.box(zinc,(3.22,3.518,1.707),(.381,.048,.48))
-    m.box(coal,(3.22,3.482,1.809),(.197,.044,.039))
-    m.tube(red,(3.009,3.43,1.43),(3.009,3.43,1.853),.047)
+        m.box(teal,(x+s*.443,y-.11,z+1.695),(.079,.433,1.117))
+    m.box(iron,(x+.01,y-.01,z+1.623),(.487,.314,.737))
+    m.box(zinc,(x+.01,y-.182,z+1.707),(.381,.048,.48))
+    m.box(coal,(x+.01,y-.218,z+1.809),(.197,.044,.039))
+    m.tube(red,(x-.201,y-.27,z+1.43),(x-.201,y-.27,z+1.853),.047)
     for h in (1.43,1.845):
-        m.tube(red,(3.009,3.399,h),(3.009,3.53,h),.088)
-    line(m,(3.009,3.43,1.392),(3.337,3.48,1.3),.53,.018)
+        m.tube(red,(x-.201,y-.301,z+h),(x-.201,y-.17,z+h),.088)
+    line(m,(x-.201,y-.27,z+1.392),(x+.127,y-.22,z+1.3),.53,.018)
 
 def tower():
     m = Mesh("Dispatch")
@@ -778,21 +778,22 @@ def proving_room():
     write_map(dest/'maps/test-shed.glb')
 
 
-dest=Path(sys.argv[sys.argv.index('--')+1]).resolve()
-if '--shed' in sys.argv:
-    proving_room()
-    sys.exit(0)
-platform()
-tower()
-station()
-canteen()
-engine_room()
-quay()
-highline()
-district()
-write_map(dest/'maps/second-shift.glb')
-for ob in list(bpy.context.collection.objects):
-    bpy.context.collection.objects.unlink(ob)
-last_electric()
-inspector()
-export(dest/'shift-actors.glb')
+if __name__ == "__main__":
+    dest=Path(sys.argv[sys.argv.index('--')+1]).resolve()
+    if '--shed' in sys.argv:
+        proving_room()
+        sys.exit(0)
+    platform()
+    tower()
+    station()
+    canteen()
+    engine_room()
+    quay()
+    highline()
+    district()
+    write_map(dest/'maps/second-shift.glb')
+    for ob in list(bpy.context.collection.objects):
+        bpy.context.collection.objects.unlink(ob)
+    last_electric()
+    inspector()
+    export(dest/'shift-actors.glb')

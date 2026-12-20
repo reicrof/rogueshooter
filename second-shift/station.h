@@ -45,6 +45,22 @@ typedef struct
 
 typedef struct
 {
+   unsigned breed;
+   fw_vec3_t feet;
+   float yaw;
+   char room[48];
+} Roost;
+
+typedef struct
+{
+   const char *name, *slug, *path;
+} Destination;
+extern const Destination destinations[DISTRICTS];
+
+typedef struct
+{
+   Scenery scenery;
+   Roost roosts[ROOSTS];
    fw_debris_t *physics;
    FragmentBurst effects[ROOSTS];
    Minion *animals;
@@ -54,6 +70,7 @@ typedef struct
 // Host-owned so replacing the live map never loses the return point.
 typedef struct
 {
+   District district;
    RelayRun run;
    unsigned room, tickets, phone, rooms, wardens;
    bool paused, menu, colliders, quiet_use;
@@ -92,6 +109,7 @@ typedef struct
 {
    Shift shift;
    Workshop lab;
+   District selection;
    Habitat *habitat;
    Arsenal arsenal;
    bool show_colliders, pacified;

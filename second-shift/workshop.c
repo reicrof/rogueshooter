@@ -38,13 +38,19 @@ static const char *const opponents[] = {
     "Empty lane",
     "Ragwing",
     "Ragwing flight"};
-static const char *const maps[] = {"Test shed", "Platform 12", "Turbine Hall", "Freight Quay"};
+static const char *const maps[] =
+    {"Test shed", "Platform 12", "Turbine Hall", "Freight Quay", "Saltworks", "Kiln Row", "Night Mail"};
 static const char *const mods[] =
     {"+1 rank", "-1 rank", "All ranks 5", "Reset ranks", "Overcharge", "Quick cycle", "Stock core"};
 static const char *const items[] = {"Ticket +1", "Suit -40", "Repair +40", "Full ammo", "Night Call"};
 static const char *const modes[] = {"Watch", "Chase"};
 static const char *const *const choices[] = {opponents, maps, weapon_names, mods, items, modes};
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
+enum
+{
+   STATION_ROOMS = 3
+};
+_Static_assert(COUNT(maps) == STATION_ROOMS + DISTRICTS, "add each district after the station rooms");
 static const unsigned counts[] = {COUNT(opponents), COUNT(maps), SLOTS, COUNT(mods), COUNT(items), COUNT(modes)};
 _Static_assert(ROWS == COUNT(((Workshop *)0)->choice), "add a selector per workshop row");
 
@@ -56,6 +62,7 @@ static void remember(fw_game_t *g)
    Station *s = g->state;
    RelayEncounter *e = s->shift.relay.encounter;
    ReturnPoint *p = &s->lab.saved;
+   p->district = s->shift.scenery.district;
    p->run = e->run;
    p->room = e->run.room - e->level.rooms;
    p->run.room = NULL;
@@ -216,8 +223,9 @@ static bool visit(fw_game_t *g, unsigned map)
    Station *s = g->state;
    Workshop *lab = &s->lab;
    Loadout old = s->arsenal.kit;
-   bool resident = lab->active && (lab->map == 0) == (map == 0);
-   if (!(resident ? fw_game_restart_map(g) : fw_game_load_map(g, map ? SHIFT_MAP : SHED_MAP)))
+   District district = map > STATION_ROOMS ? map - STATION_ROOMS : SECOND_SHIFT;
+   bool resident = lab->active && (lab->map == 0) == (map == 0) && s->shift.scenery.district == district;
+   if (!(resident ? fw_game_restart_map(g) : fw_game_load_map(g, map ? destinations[district].path : SHED_MAP)))
    {
       lab->notice = "Map load failed";
       return false;
@@ -241,7 +249,7 @@ static bool visit(fw_game_t *g, unsigned map)
    }
    RelayEncounter *e = s->shift.relay.encounter;
    e->run.upgrade = k->core;
-   if (map > 1)
+   if (map > 1 && district == SECOND_SHIFT)
    {
       // Open prior gates without granting tickets or touching the saved run.
       for (unsigned i = 0; i < e->level.room_count; i++)
@@ -379,7 +387,7 @@ bool workshop_event(fw_game_t *g, const fw_game_event_t *ev)
             s->shift.notice_until = s->shift.relay.encounter->run.time.game_ticks + 180;
          }
       }
-      else if (fw_game_load_map(g, SHIFT_MAP))
+      else if (fw_game_load_map(g, destinations[lab->saved.district].path))
          restore(g);
       else
          lab->notice = "Return failed   /   F1 to retry";

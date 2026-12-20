@@ -20,11 +20,11 @@ static Service nearby(const Shift *s)
 {
    const RelayEncounter *e = s->relay.encounter;
    fw_vec3_t p = fw_entity_position(e->entities, e->run.player);
-   if (p.y < 0 || p.y > 2.05f)
-      return NONE;
-   if (p.z > -3.55f && hypotf(p.x - 3.21f, p.z + 3.42f) < 1.85f)
+   fw_vec3_t phone = fw_sub(p, s->scenery.phone);
+   fw_vec3_t repair = fw_sub(p, s->scenery.repair);
+   if (phone.y >= 0 && phone.y <= 2.05f && phone.z > -.13f && hypotf(phone.x, phone.z) < 1.85f)
       return PHONE;
-   if (p.z > -5.f && hypotf(p.x + 5.12f, p.z + 4.97f) < 1.85f)
+   if (repair.y >= 0 && repair.y <= 2.05f && repair.z > -.03f && hypotf(repair.x, repair.z) < 1.85f)
       return STORES;
    return NONE;
 }
@@ -60,7 +60,7 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
    if (r->phase == DOWN && s->phone == CALL_PLACED)
    {
       fw_vec3_t stopped = {0};
-      if (!fw_entity_teleport(g->entities, r->player, fw_vec3(3.21f, .93f, -2.1f), &stopped))
+      if (!fw_entity_teleport(g->entities, r->player, fw_add(s->scenery.phone, fw_vec3(0, .93f, 1.32f)), &stopped))
          return;
       s->phone = CALL_USED;
       r->health = 100;
@@ -214,7 +214,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
        .ambient = {.32f, .29f, .44f},
        // The private shaders read the clock and the last cleared signal.
        .atmosphere_tint =
-           {1,
+           {1 + s->scenery.district,
             t,
             e->run.phase == EXTRACTION || e->run.phase == ESCAPED ? 4
             : e->run.upgrade                                      ? 3
@@ -238,7 +238,13 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    cars[0].origin = fw_vec3(fmodf(t * 9.1f + 74, 192) - 96, 10.353f, -27);
    cars[1].origin = fw_vec3(96 - fmodf(t * 7.4f + 88, 192), 3.453f, -82);
    b[0] = (fw_part_batch_t){.part = s->electric, .poses = cars, .count = 2};
-   unsigned count = 1;
+   unsigned count = s->scenery.district ? 0 : 1;
+   if (s->scenery.district == NIGHT_MAIL)
+   {
+      cars[0].origin = fw_add(s->scenery.track, fw_vec3(fmodf(t * 9.1f + 50, 146) - 73, 0, 0));
+      b[0].count = 1;
+      count = 1;
+   }
    for (unsigned i = 0; i < scene->rigid_count; i++)
    {
       rigid[i] = scene->rigid[i];

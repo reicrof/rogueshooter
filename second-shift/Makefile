@@ -20,12 +20,20 @@ SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
 GUNS := $(addprefix $(OUT)/assets/,forge.glb lever.glb shotgun.glb sidearm.glb revolver.glb melee.glb throwable.glb)
-DATA := $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/ragwing.glb $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/maps/test-shed.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav $(OUT)/assets/audio/ragwing-burst.wav
+ROGUELIKE ?= ../../Roguelike
+PLANNER ?= $(ROGUELIKE)/build/debug/roguelike
+DISTRICTS := saltworks kiln-row night-mail
+DATA := $(addprefix $(OUT)/assets/maps/,$(addsuffix .glb,$(DISTRICTS))) $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/ragwing.glb $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/maps/test-shed.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav $(OUT)/assets/audio/ragwing-burst.wav
 
 .PHONY: all run art check capture
 all: $(OUT)/second-shift
 run: all
-	cd $(OUT) && DHOP=0 ./second-shift
+	cd $(OUT) && DHOP=0 ./second-shift $(ARGS)
+.PHONY: districts
+districts:
+	@for map in $(DISTRICTS); do \
+	  blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/districts.py -- "$$map" "$(PLANNER)" "$(ROGUELIKE)" || exit 1; \
+	done
 .PHONY: shed
 shed:
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)" --shed
@@ -99,7 +107,36 @@ $(OUT)/assets/%: $(ENGINE_DIR)/assets/%
 LOCAL_FRAGMENTS := $(notdir $(wildcard shaders/*.frag $(KIT)/comic/*.frag)) pbr_skinned.frag pbr_map.frag
 -include $(wildcard $(OUT)/*.d) $(addprefix $(OUT)/shaders/,$(addsuffix .spv.d,$(sort $(LOCAL_FRAGMENTS))))
 
-check-routes: $(OUT)/check
+.PHONY: check-districts postcards district-tour district-video
+check-districts: $(OUT)/check
+	cd $(OUT) && for map in $(DISTRICTS); do \
+	  DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --district "$$map" || exit 1; \
+	done
+postcards: $(OUT)/check
+	cd $(OUT) && for map in $(DISTRICTS); do \
+	  DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --postcards "$$map" || exit 1; \
+	done
+district-tour: $(OUT)/check
+	mkdir -p $(OUT)/district-tour
+	cd $(OUT) && for map in $(DISTRICTS); do \
+	  DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --district-tour "$$map" || exit 1; \
+	done
+	$(MAKE) district-video OUT="$(OUT)"
+TITLE = drawtext=fontfile=/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf:fontsize=24:fontcolor=0xffefdb:x=51:y=511
+district-video:
+	@test -f $(OUT)/district-tour/0575.png || { echo "Incomplete district tour"; exit 1; }
+	mkdir -p examples
+	ffmpeg -loglevel error -y -framerate 30 -i $(OUT)/district-tour/%04d.png -frames:v 576 \
+	  -vf "drawbox=30:494:193:53:0x181423@0.88:t=fill,drawbox=30:494:4:53:0xffb764:t=fill,\
+$(TITLE):text='SALTWORKS':enable='lt(n,192)',\
+$(TITLE):text='KILN ROW':enable='between(n,192,383)',\
+$(TITLE):text='NIGHT MAIL':enable='gte(n,384)'" \
+	  -an -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart examples/districts.mp4
+	ffmpeg -loglevel error -y -i examples/districts.mp4 \
+	  -vf "select='eq(n,19)+eq(n,291)+eq(n,425)',scale=512:288,tile=3x1:padding=4:color=0x1e192b" \
+	  -frames:v 1 -q:v 2 examples/districts.jpg
+
+check-routes: $(OUT)/check check-districts
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --ragwing
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --shed
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --weapons

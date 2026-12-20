@@ -1,0 +1,23 @@
+{
+  "id": "second-shift",
+  "critical_intermediate_rooms": [3, 3],
+  "branches": { "count": [1, 1], "rooms_per_branch": [1, 1], "bonus_end_rooms": [1, 1] },
+  "connections": { "critical_axis": "vertical", "branch_side": "either", "junctions": "random", "shape": "winding" },
+  "enemies_per_room": {
+    "start": [1, 1], "critical": [2, 2], "optional": [0, 0], "bonus": [0, 0], "exit": [2, 2]
+  },
+  "enemy_weights": { "Briar": 2, "Hoarfrost": 2, "Nightbloom": 2, "Ripsaw": 2, "Ragwing": 4 },
+  "bonus_weights": { "Night Call": 1 },
+  "objectives": {
+    "start": { "Collect the amber core": 1 },
+    "critical": { "Clear the room": 1 },
+    "optional": { "Restore the suit": 1 },
+    "bonus": { "Call home": 1 },
+    "exit": { "Reach extraction": 1 }
+  },
+  "interior": {
+    "width": [11, 11], "height": [11, 11],
+    "partition_weights": [4, 1], "clusters": [2, 3], "pieces_per_cluster": [1, 2],
+    "pieces": { "Cable spool": ["#"], "Shipping": ["##"], "Motor": ["#"], "Barrels": ["#"], "Locker": ["#"] }
+  }
+}

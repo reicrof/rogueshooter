@@ -5,6 +5,7 @@
 typedef struct
 {
    Station station;
+   fw_nav_agent_t *walker;
    unsigned frame, step, detour;
    bool gallery, walking, shooting, tour, services, record, collider_overlay;
    fw_post_shader_t copy;
@@ -154,6 +155,81 @@ static void press(SDL_Scancode code)
    key(code, false);
 }
 
+static void walk_and_shoot(fw_game_t *g, float dx, float dz, bool walk)
+{
+   Run *test = g->state;
+   RelayEncounter *enc = test->station.shift.relay.encounter;
+   RelayRun *r = &enc->run;
+   float yaw = atan2f(dx, -dz), pitch = -.053f;
+   float closest = 58;
+   bool shoot = false;
+   bool wait_for_hit = test->services && r->upgrade;
+   if (test->services && r->room != enc->level.start)
+      walk = false;
+   for (unsigned i = 0; i < enc->level.warden_count + (test->station.habitat ? ROOSTS : 0); ++i)
+   {
+      if (wait_for_hit)
+         break;
+      fw_camera_t cam = relay_camera(g, 1);
+      fw_entity_id_t id;
+      fw_vec3_t pos;
+      if (i >= enc->level.warden_count)
+      {
+         Minion *b = &test->station.habitat->animals[i - enc->level.warden_count];
+         if (b->struck || b->released || b->room != r->room || b->behavior == WATCHING)
+            continue;
+         id = b->id;
+         pos = fw_add(b->feet, fw_vec3(0, .23f, 0));
+      }
+      else
+      {
+         // Clear the pack first. Leave one Inspector for the Stores damage check.
+         if (test->services && test->detour < 2 && r->room->living == 1 && r->health == 100)
+            continue;
+         const Warden *w = &enc->level.wardens[i];
+         if (w->room != r->room || w->health <= 0)
+            continue;
+         id = w->id;
+         pos = fw_entity_position(g->entities, id);
+      }
+      fw_vec3_t d = fw_sub(pos, cam.eye);
+      float dist = hypotf(d.x, d.z);
+      if (dist >= closest)
+         continue;
+      cam.yaw = atan2f(d.x, -d.z);
+      cam.pitch = atan2f(d.y, dist);
+      fw_alloc_tmp_t temp = fw_alloc_tmp_begin(g->frame);
+      fw_view_t v = fw_game_view(g, cam);
+      fw_scene_draw_t scene = fw_game_build_scene(g, &v, 1);
+      fw_entity_id_t hit = relay_aim(g, &v, &scene);
+      fw_alloc_tmp_end(&temp);
+      if (hit.value != id.value)
+         continue;
+      yaw = cam.yaw;
+      pitch = cam.pitch;
+      closest = dist;
+      shoot = true;
+      walk = false;
+   }
+   SDL_Event e = {0};
+   e.type = SDL_EVENT_MOUSE_MOTION;
+   e.motion.xrel = remainderf(yaw - r->yaw, 6.283185f) / .0023f;
+   e.motion.yrel = (r->pitch - pitch) / .0023f;
+   SDL_PushEvent(&e);
+   if (test->walking != walk)
+      key(SDL_SCANCODE_W, walk);
+   if (test->shooting != shoot)
+   {
+      e = (SDL_Event){0};
+      e.type = shoot ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+      e.button.button = SDL_BUTTON_LEFT;
+      e.button.down = shoot;
+      SDL_PushEvent(&e);
+   }
+   test->walking = walk;
+   test->shooting = shoot;
+}
+
 static void drive(fw_game_t *g, fw_frame_info_t info)
 {
    (void)info;
@@ -287,74 +363,7 @@ static void drive(fw_game_t *g, fw_frame_info_t info)
    if (!walk && !errand && !(test->gallery && next == 1 && test->detour < SDL_arraysize(stations)) &&
        !(next == 2 && r->phase == FIGHT) && !(next == 3 && !r->upgrade) && !(next == 9 && r->phase == FIGHT))
       ++test->step;
-   float yaw = atan2f(dx, -dz), pitch = -.053f;
-   float closest = 58;
-   bool shoot = false;
-   bool wait_for_hit = test->services && r->upgrade;
-   if (test->services && r->room != enc->level.start)
-      walk = false;
-   for (unsigned i = 0; i < enc->level.warden_count + (test->station.habitat ? ROOSTS : 0); ++i)
-   {
-      if (wait_for_hit)
-         break;
-      fw_camera_t cam = relay_camera(g, 1);
-      fw_entity_id_t id;
-      fw_vec3_t pos;
-      if (i >= enc->level.warden_count)
-      {
-         Minion *b = &test->station.habitat->animals[i - enc->level.warden_count];
-         if (b->struck || b->released || b->room != r->room || b->behavior == WATCHING)
-            continue;
-         id = b->id;
-         pos = fw_add(b->feet, fw_vec3(0, .23f, 0));
-      }
-      else
-      {
-         // Clear the pack first. Leave one Inspector for the Stores damage check.
-         if (test->services && test->detour < 2 && r->room->living == 1 && r->health == 100)
-            continue;
-         const Warden *w = &enc->level.wardens[i];
-         if (w->room != r->room || w->health <= 0)
-            continue;
-         id = w->id;
-         pos = fw_entity_position(g->entities, id);
-      }
-      fw_vec3_t d = fw_sub(pos, cam.eye);
-      float dist = hypotf(d.x, d.z);
-      if (dist >= closest)
-         continue;
-      cam.yaw = atan2f(d.x, -d.z);
-      cam.pitch = atan2f(d.y, dist);
-      fw_alloc_tmp_t temp = fw_alloc_tmp_begin(g->frame);
-      fw_view_t v = fw_game_view(g, cam);
-      fw_scene_draw_t scene = fw_game_build_scene(g, &v, 1);
-      fw_entity_id_t hit = relay_aim(g, &v, &scene);
-      fw_alloc_tmp_end(&temp);
-      if (hit.value != id.value)
-         continue;
-      yaw = cam.yaw;
-      pitch = cam.pitch;
-      closest = dist;
-      shoot = true;
-      walk = false;
-   }
-   SDL_Event e = {0};
-   e.type = SDL_EVENT_MOUSE_MOTION;
-   e.motion.xrel = remainderf(yaw - r->yaw, 6.283185f) / .0023f;
-   e.motion.yrel = (r->pitch - pitch) / .0023f;
-   SDL_PushEvent(&e);
-   if (test->walking != walk)
-      key(SDL_SCANCODE_W, walk);
-   if (test->shooting != shoot)
-   {
-      e = (SDL_Event){0};
-      e.type = shoot ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-      e.button.button = SDL_BUTTON_LEFT;
-      e.button.down = shoot;
-      SDL_PushEvent(&e);
-   }
-   test->walking = walk;
-   test->shooting = shoot;
+   walk_and_shoot(g, dx, dz, walk);
 }
 
 // First shot uses the normal player view. Then restart during the burst
@@ -957,17 +966,27 @@ static void shed_check(fw_game_t *g, fw_frame_info_t info)
          press(SDL_SCANCODE_RETURN);
          break;
       case 66:
+      case 70:
+      case 74:
+         CHECK(lab->active && lab->map == 4 + (frame - 66) / 4);
+         CHECK(s->shift.scenery.district == lab->map - 3 && e->level.room_count == 5);
+         CHECK(!strcmp(r->room->name, destinations[s->shift.scenery.district].name));
+         CHECK(k->slot == SHOTGUN && k->weapons[SHOTGUN].gun.levels.rank[0] == 1);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 78:
          CHECK(lab->active && !lab->map);
          press(SDL_SCANCODE_UP);
          for (unsigned i = 0; i < 4; i++)
             press(SDL_SCANCODE_RIGHT);
          press(SDL_SCANCODE_RETURN);
          break;
-      case 70:
+      case 82:
          CHECK(r->room->living == 1 && s->habitat->animals[0].released);
          press(SDL_SCANCODE_F1);
          break;
-      case 75:
+      case 87:
          CHECK(!lab->active && !s->pacified && r->health == 100 && !s->shift.tickets);
          CHECK(r->shots == 1 && k->weapons[FORGE].ammo == 9 && k->slot == FORGE);
          CHECK(k->weapons[SHOTGUN].gun.levels.rank[0] == 0 && r->time.game_ticks < 20);
@@ -975,16 +994,34 @@ static void shed_check(fw_game_t *g, fw_frame_info_t info)
          CHECK(fabsf(fw_entity_position(g->entities, r->player).z - 9.35f) < .05f);
          press(SDL_SCANCODE_ESCAPE);
          break;
-      case 78:
+      case 90:
          CHECK(fw_game_paused(g));
          press(SDL_SCANCODE_F1);
          break;
-      case 81:
+      case 93:
          CHECK(lab->active && !fw_game_paused(g));
          press(SDL_SCANCODE_F1);
          break;
-      case 84:
+      case 96:
          CHECK(!lab->active && fw_game_paused(g) && s->shift.relay.menu);
+         press(SDL_SCANCODE_RIGHT);
+         break;
+      case 99:
+         CHECK(s->selection == SALTWORKS && s->shift.scenery.district == SECOND_SHIFT);
+         press(SDL_SCANCODE_R);
+         break;
+      case 102:
+         CHECK(!fw_game_paused(g) && s->shift.scenery.district == SALTWORKS && !s->lab.active);
+         CHECK(!s->shift.tickets && r->hits == 0 && e->level.room_count == 5);
+         press(SDL_SCANCODE_F1);
+         break;
+      case 105:
+         CHECK(lab->active && !lab->map && !strcmp(r->room->name, "Test shed"));
+         press(SDL_SCANCODE_F1);
+         break;
+      case 108:
+         CHECK(!lab->active && !fw_game_paused(g) && s->shift.scenery.district == SALTWORKS);
+         CHECK(!strcmp(r->room->name, "Saltworks") && s->habitat->animals[0].breed == 2);
          puts("PASS  F1, pack, single, Inspector, AI, items, guns, ranks, map starts, paused and live return");
          fw_game_exit(g, 0);
          break;
@@ -1163,6 +1200,227 @@ static void hunt(fw_game_t *g, fw_frame_info_t info)
       fw_game_exit(g, 0);
    }
 }
+static fw_vec3_t feet_of(fw_vec3_t center)
+{
+   return fw_add(center, fw_vec3(0, -.9f, 0));
+}
+
+// Follow the baked navigation mesh with real movement and firing input. Probe
+// the optional service wing before leaving its junction for the next encounter.
+static void district_frame(fw_game_t *g, fw_frame_info_t info)
+{
+   (void)info;
+   Run *test = g->state;
+   Station *s = &test->station;
+   RelayEncounter *e = s->shift.relay.encounter;
+   RelayRun *r = &e->run;
+   fw_vec3_t p = feet_of(fw_entity_position(g->entities, r->player));
+   if (!test->frame)
+   {
+      CHECK(s->shift.scenery.district && e->level.room_count == 5);
+      CHECK(!strcmp(e->level.start->name, destinations[s->shift.scenery.district].name));
+      test->walker = fw_entity_attach_navigation(g->entities, r->player);
+      CHECK(test->walker);
+      unsigned mask = 0;
+      for (unsigned i = 0; i < ROOSTS; i++)
+      {
+         const Minion *b = &s->habitat->animals[i];
+         mask |= 1u << b->breed;
+         if (b->breed == RAGWING)
+            continue;
+         fw_ray_hit_t h = fw_physics_ray_fixed(e->world, fw_add(b->feet, fw_vec3(0, .5f, 0)), fw_vec3(0, -1, 0), .65f);
+         if (!h.body || fabsf(h.distance - .5f) > .09f)
+            fprintf(stderr, "Bad ground for %u at %.2f %.2f %.2f\\n", i, b->feet.x, b->feet.y, b->feet.z);
+         CHECK(h.body && fabsf(h.distance - .5f) < .09f);
+      }
+      CHECK(mask == (1 << MINION_TYPES) - 1);
+   }
+   CHECK(++test->frame < 5200 && r->phase != DOWN);
+   if (r->phase == ESCAPED)
+   {
+      CHECK(r->upgrade && r->hits && s->shift.phone == CALL_PLACED && r->room == e->level.exit);
+      for (unsigned i = 0; i < e->level.room_count; i++)
+         CHECK(e->level.rooms[i].visited && !e->level.rooms[i].living);
+      printf(
+          "PASS  %s, %u ticks, %u hits, %d HP, core, Night Call and extraction\n",
+          e->level.start->name,
+          test->frame,
+          r->hits,
+          r->health);
+      fw_game_exit(g, 0);
+      return;
+   }
+   if (r->phase == FIT_CORE)
+   {
+      press(SDL_SCANCODE_LEFT);
+      return;
+   }
+   fw_vec3_t goal = feet_of(r->room->reward.center);
+   if (r->phase == FIGHT)
+   {
+      for (unsigned i = 0; i < e->level.warden_count; i++)
+      {
+         Warden *w = &e->level.wardens[i];
+         if (w->room == r->room && w->health > 0)
+         {
+            goal = feet_of(fw_entity_position(g->entities, w->id));
+            break;
+         }
+      }
+   }
+   if (r->phase == ADVANCE)
+   {
+      float distance = INFINITY;
+      for (unsigned i = 0; i < e->level.room_count; i++)
+      {
+         const RelayRoom *next = e->level.rooms + i;
+         fw_vec3_t delta = fw_sub(next->entry.center, r->room->gate.center);
+         if (next->visited || fw_dot(delta, delta) >= distance)
+            continue;
+         distance = fw_dot(delta, delta);
+         goal = next->entry.center;
+         goal.y -= 1.12f;
+      }
+      CHECK(distance < 150);
+      unsigned visited = 0;
+      for (unsigned i = 0; i < e->level.room_count; i++)
+         visited += e->level.rooms[i].visited;
+      unsigned junction = s->shift.scenery.district == NIGHT_MAIL ? 2 : 4;
+      if (visited == junction && s->shift.phone == IDLE_PHONE)
+      {
+         goal = fw_add(s->shift.scenery.phone, fw_vec3(0, 0, 1.16f));
+         if (hypotf(p.x - goal.x, p.z - goal.z) < .22f)
+            press(SDL_SCANCODE_E);
+      }
+   }
+   fw_vec3_t step = goal;
+   fw_nav_set_goal(test->walker, goal);
+   fw_nav_begin_tick(e->map.navigation, 8);
+   fw_nav_status_t status = fw_nav_waypoint(e->map.navigation, test->walker, p, &step);
+   if (test->frame % 200 == 1 || status >= FW_NAV_BLOCKED)
+   {
+      printf(
+          "%u %s phase %u  %.2f %.2f %.2f  waypoint %.2f %.2f %.2f  goal %.2f %.2f %.2f  nav %d HP %d\n",
+          test->frame,
+          r->room->name,
+          r->phase,
+          p.x,
+          p.y,
+          p.z,
+          step.x,
+          step.y,
+          step.z,
+          goal.x,
+          goal.y,
+          goal.z,
+          status,
+          r->health);
+      fflush(stdout);
+   }
+   CHECK(status != FW_NAV_LIMIT && status != FW_NAV_UNREACHABLE);
+   walk_and_shoot(g, step.x - p.x, step.z - p.z, hypotf(step.x - p.x, step.z - p.z) > .11f);
+}
+
+static const View postcards[DISTRICTS][5] = {
+    [SALTWORKS] =
+        {{"intake", {-6.7f, 2.43f, 7.3f}, .53f, -.07f},
+         {"spillway", {-9.1f, 3.8f, -20.6f}, .48f, -.365f},
+         {"sluice", {.24f, -1.62f, -31.6f}, .38f, .064f},
+         {"citadel", {11.45f, 3.58f, -60.71f}, -.65f, -.35f},
+         {"filters", {-6.04f, 2.8f, -102}, .68f, -.15f}},
+    [KILN_ROW] =
+        {{"kiln", {6.7f, 2.31f, 8.26f}, -.69f, .003f},
+         {"blast", {-5.76f, 4.3f, -19.8f}, .38f, .092f},
+         {"anneal", {19.93f, 4.13f, -28.25f}, 1.47f, .04f},
+         {"crucible", {48.1f, 2.f, -34.8f}, 2.34f, .02f},
+         {"slag", {52, 2.14f, -47.6f}, .31f, -.003f}},
+    [NIGHT_MAIL] = {
+        {"departure", {3.2f, 1.76f, 8.46f}, -.34f, .12f},
+        {"sort", {6.08f, 1.84f, -19.67f}, -.72f, .067f},
+        {"letters", {-20, 5, -27.6f}, -1.66f, .02f},
+        {"bridge", {-32.1f, 4.78f, -48.23f}, .32f, .24f},
+        {"arrival", {-32.24f, 2, -76.3f}, .25f, .115f}}};
+
+static fw_camera_t district_camera(const fw_game_t *g, float alpha)
+{
+   const Run *test = g->state;
+   if (!test->frame)
+      return relay_camera(g, alpha);
+   View v = postcards[test->station.shift.scenery.district][test->frame - 1];
+   return (fw_camera_t){.eye = v.eye, .yaw = v.yaw, .pitch = v.pitch, .vertical_fov = 1.05f};
+}
+
+static void district_capture(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   District d = test->station.shift.scenery.district;
+   char path[80];
+   snprintf(path, sizeof path, "%s.png", test->frame ? postcards[d][test->frame - 1].name : destinations[d].slug);
+   CHECK(readback(g->renderer, info, test->capture_target, path));
+   test->tour = true;
+   if (++test->frame > SDL_arraysize(postcards[d]))
+      fw_game_exit(g, 0);
+}
+
+// Three short tracking shots per seed, using the game's normal animated
+// models, sky and post passes. Hold combat while the camera leaves the player.
+enum
+{
+   TRACK = 64
+};
+static const Shot tracks[DISTRICTS][3] = {
+    [SALTWORKS] =
+        {{{-11, 5.6f, -19.9f}, {-6.1f, 2.5f, -24.1f}, .58f, .37f, -.32f, -.13f, 116},
+         {{-.63f, -1.58f, -32}, {1.3f, -1.66f, -36.81f}, .29f, -.21f, .22f, .25f, 55},
+         {{12.7f, 4.64f, -62.47f}, {8.07f, 2.29f, -65.4f}, -.64f, -.43f, -.39f, -.18f, 185}},
+    [KILN_ROW] =
+        {{{4.25f, 1.57f, 8.14f}, {.31f, 2.18f, 5.14f}, -.57f, -.23f, .14f, .13f, 72},
+         {{-5.56f, 4.15f, -19.51f}, {-3.96f, 4.75f, -20.47f}, .45f, .12f, .13f, -.045f, 83},
+         {{48.42f, 2.58f, -34.72f}, {50.26f, 1.48f, -35.41f}, 2.34f, 2.51f, .01f, .12f, 93}},
+    [NIGHT_MAIL] = {
+        {{3.76f, 2.45f, 9.24f}, {-.23f, 1.48f, 6.54f}, -.45f, -.14f, .01f, .13f, 41},
+        {{6.08f, 1.86f, -19.67f}, {1.8f, 2.8f, -23.2f}, -.64f, -.16f, .13f, -.055f, 211},
+        {{-32.2f, 4.07f, -48.3f}, {-29.34f, 4.64f, -50.94f}, .41f, .085f, .239f, .17f, 97}}};
+
+static const Shot *tracking(const Run *test)
+{
+   return &tracks[test->station.shift.scenery.district][test->frame / TRACK];
+}
+
+static void track_time(fw_game_t *g, bool paused)
+{
+   (void)paused;
+   Run *test = g->state;
+   test->tour = true;
+   test->station.shift.relay.encounter->run.time.game_ticks = tracking(test)->tick + 2 * (test->frame % TRACK);
+}
+
+static fw_camera_t track_camera(const fw_game_t *g, float alpha)
+{
+   (void)alpha;
+   const Run *test = g->state;
+   const Shot *v = tracking(test);
+   float t = (test->frame % TRACK) / (TRACK - 1.f);
+   t = t * (.75f + .75f * t - .5f * t * t);
+   return (fw_camera_t){
+       .eye = fw_lerp(v->first, v->last, t),
+       .yaw = v->yaw0 + (v->yaw1 - v->yaw0) * t,
+       .pitch = v->pitch0 + (v->pitch1 - v->pitch0) * t,
+       .vertical_fov = 1.03f};
+}
+
+static void track_frame(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   unsigned d = test->station.shift.scenery.district;
+   unsigned length = TRACK * SDL_arraysize(tracks[d]);
+   char path[80];
+   snprintf(path, sizeof path, "district-tour/%04u.png", (d - 1) * length + test->frame);
+   CHECK(readback(g->renderer, info, test->capture_target, path));
+   if (++test->frame == length)
+      fw_game_exit(g, 0);
+}
+
 int main(int argc, char **argv)
 {
    RelayOptions options = {.seed = 1219, .map_path = SHIFT_MAP};
@@ -1176,7 +1434,30 @@ int main(int argc, char **argv)
    m.camera = camera;
    m.overlay = overlay;
    m.presented = presented;
-   if (argc > 1 && !strcmp(argv[1], "--collider-sheet"))
+   if (argc == 3 &&
+       (!strcmp(argv[1], "--district") || !strcmp(argv[1], "--postcards") || !strcmp(argv[1], "--district-tour")))
+   {
+      unsigned d = 1;
+      while (d < DISTRICTS && strcmp(argv[2], destinations[d].slug))
+         ++d;
+      CHECK(d < DISTRICTS);
+      options.map_path = destinations[d].path;
+      bool capture = !strcmp(argv[1], "--postcards");
+      cfg.width = capture ? 1280 : 512;
+      cfg.height = capture ? 720 : 288;
+      m.camera = capture ? district_camera : relay_camera;
+      m.presented = capture ? district_capture : district_frame;
+      if (!strcmp(argv[1], "--district-tour"))
+      {
+         cfg.width = 1024;
+         cfg.height = 576;
+         m.camera = track_camera;
+         m.event = NULL;
+         m.fixed_update = track_time;
+         m.presented = track_frame;
+      }
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--collider-sheet"))
    {
       cfg.width = 1440;
       cfg.height = 1080;

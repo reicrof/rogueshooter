@@ -5,23 +5,62 @@
 
 static const char *const breeds[BURRLINGS] = {"Briar", "Ripsaw", "Hoarfrost", "Nightbloom"};
 static const float scale = 2.f;
-static const struct
-{
-   unsigned breed;
-   fw_vec3_t feet;
-   float yaw;
-   const char *room;
-} roosts[ROOSTS] = {
-    {0, {-.43f, 0, 6.18f}, .14f, NULL},
-    {1, {-6.05f, .8575f, -13.81f}, 1.02f, NULL},
+const Destination destinations[DISTRICTS] = {
+    {"Second Shift", "second-shift", SHIFT_MAP},
+    {"Saltworks", "saltworks", "assets/maps/saltworks.glb"},
+    {"Kiln Row", "kiln-row", "assets/maps/kiln-row.glb"},
+    {"Night Mail", "night-mail", "assets/maps/night-mail.glb"}};
+
+static const Roost platform[ROOSTS] = {
+    {0, {-.43f, 0, 6.18f}, .14f, ""},
+    {1, {-6.05f, .8575f, -13.81f}, 1.02f, ""},
     {2, {-11.28f, 0, -24.94f}, 1.09f, "Turbine Hall"},
     {3, {.31f, 0, -53.8f}, -.1f, "Freight Quay"},
-    {2, {-1.19f, 0, 3.20f}, .21f, NULL},
-    {1, {.83f, 0, 2.62f}, -.16f, NULL},
-    {RAGWING, {1.38f, 1.82f, -4.4f}, -.19f, NULL},
+    {2, {-1.19f, 0, 3.20f}, .21f, ""},
+    {1, {.83f, 0, 2.62f}, -.16f, ""},
+    {RAGWING, {1.38f, 1.82f, -4.4f}, -.19f, ""},
     {RAGWING, {-1.7f, 2.38f, -51.82f}, .32f, "Freight Quay"},
     {RAGWING, {2.31f, 1.97f, -57.76f}, -.38f, "Freight Quay"},
 };
+
+// Keep marker values in the map host. The source GLB can go away after activation.
+static bool read_scenery(Habitat *h, const fw_map_asset_t *asset)
+{
+   const fw_map_marker_t *m = fw_map_marker(asset, "District");
+   if (!m)
+   {
+      memcpy(h->roosts, platform, sizeof platform);
+      h->scenery = (Scenery){.phone = {3.21f, 0, -3.42f}, .repair = {-5.12f, 0, -4.97f}};
+      return true;
+   }
+   char slug[48];
+   if (fw_map_marker_string(m, "district", slug, sizeof slug) != FW_MAP_STRING)
+      return false;
+   for (unsigned j = 1; j < DISTRICTS; j++)
+      if (!strcmp(destinations[j].slug, slug))
+         h->scenery.district = j;
+   if (!h->scenery.district || !fw_map_marker_position(asset, "Night Call", &h->scenery.phone) ||
+       !fw_map_marker_position(asset, "Repair", &h->scenery.repair) ||
+       (h->scenery.district == NIGHT_MAIL && !fw_map_marker_position(asset, "High line", &h->scenery.track)))
+      return false;
+   for (unsigned i = 0; i < ROOSTS; i++)
+   {
+      char name[32], breed[24];
+      snprintf(name, sizeof name, "Roost %u", i);
+      m = fw_map_marker(asset, name);
+      Roost *r = &h->roosts[i];
+      if (!m || !fw_map_marker_position(asset, name, &r->feet) ||
+          fw_map_marker_string(m, "room", r->room, sizeof r->room) != FW_MAP_STRING || !r->room[0] ||
+          fw_map_marker_string(m, "breed", breed, sizeof breed) != FW_MAP_STRING)
+         return false;
+      r->breed = 0;
+      while (r->breed < BURRLINGS && strcmp(breeds[r->breed], breed))
+         r->breed++;
+      if (r->breed == RAGWING && strcmp(breed, "Ragwing"))
+         return false;
+   }
+   return true;
+}
 
 static void clear_effects(Habitat *h)
 {
@@ -41,6 +80,7 @@ static void restored(fw_game_t *g, void *root)
 static bool populate(Habitat *h, RelayEncounter *e)
 {
    clear_effects(h);
+   const Roost *roosts = h->roosts;
    for (unsigned i = 0; i < ROOSTS; i++)
    {
       Minion *b = &h->animals[i];
@@ -49,10 +89,24 @@ static bool populate(Habitat *h, RelayEncounter *e)
       b->previous_yaw = b->yaw;
       b->ready = 72 + i * 5;
       b->room = e->level.start;
-      if (roosts[i].room)
-         for (unsigned j = 0; j < e->level.room_count; j++)
-            if (!strcmp(e->level.rooms[j].name, roosts[i].room))
-               b->room = &e->level.rooms[j];
+      if (roosts[i].room[0])
+      {
+         unsigned j = 0;
+         while (j < e->level.room_count && strcmp(e->level.rooms[j].name, roosts[i].room))
+            j++;
+         if (j == e->level.room_count)
+         {
+            if (h->scenery.district)
+               return false;
+         }
+         else
+            b->room = &e->level.rooms[j];
+      }
+      if (h->scenery.district)
+      {
+         fw_vec3_t at = b->room == e->level.start ? e->level.player_spawn : b->room->entry.center;
+         b->previous_yaw = b->yaw = atan2f(at.x - b->feet.x, at.z - b->feet.z);
+      }
       b->id = fw_entity_register_in(e->entities, e->run.group, b, STATION_MINION);
       if (!b->id.value)
          return false;
@@ -66,6 +120,11 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
       return false;
    RelayEncounter *e = map->data;
    Habitat *h = map->host = fw_alloc_push_struct(map->storage, Habitat);
+   if (!read_scenery(h, map->asset))
+   {
+      fw_log(FW_LOG_ERROR, "station", "Invalid district, service or enemy markers");
+      return false;
+   }
    h->animals = fw_world_array(map->level, Minion, ROOSTS);
    h->animal_records = fw_world_ref(map->level, h->animals);
    // The walking colliders stop at the masonry. Include the visible trim
@@ -80,7 +139,7 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
        .center = {-7.17f, .818f, -13.98f},
        .size = {3.012f, .079f, 1.013f},
        .axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-   const fw_map_collider_t *solids = !strcmp(e->level.start->name, "Test shed") ? fw_map_colliders(map->asset) : &top;
+   const fw_map_collider_t *solids = !strcmp(e->level.start->name, "Platform 12") ? &top : fw_map_colliders(map->asset);
    h->physics = fragments_create(solids, fw_physics_gravity(e->world), ROOSTS);
    return h->physics && populate(h, e);
 }
@@ -90,6 +149,8 @@ static void activate(fw_game_t *g, const fw_game_map_t *map)
    relay_module.maps->activate(g, map);
    Station *s = g->state;
    s->habitat = map->host;
+   s->shift.scenery = s->habitat->scenery;
+   s->selection = s->shift.scenery.district;
    if (!strcmp(s->shift.relay.encounter->level.start->name, "Test shed"))
       workshop_setup(g);
 }
@@ -169,9 +230,34 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
    if (ev->type == FW_GAME_KEY_DOWN && !ev->repeat && ev->key == FW_KEY_B && ev->action < 0)
       s->show_colliders = !s->show_colliders;
    bool restart = fw_game_event_pressed(ev) && ev->action == RESTART && fw_game_paused(g);
+   if (!s->lab.active && s->shift.relay.menu && fw_game_event_pressed(ev))
+   {
+      if (ev->action == POWER || ev->action == CYCLE)
+      {
+         s->selection = (s->selection + (ev->action == POWER ? DISTRICTS - 1 : 1)) % DISTRICTS;
+         return;
+      }
+      if (restart && s->selection != s->shift.scenery.district)
+      {
+         if (!fw_game_load_map(g, destinations[s->selection].path))
+         {
+            fw_log(FW_LOG_ERROR, "station", "Could not load %s", destinations[s->selection].name);
+            return;
+         }
+         s->shift.tickets = 0;
+         s->shift.phone = IDLE_PHONE;
+         s->shift.notice = NULL;
+         s->shift.quiet_use = false;
+         if (!arsenal_reset(&s->arsenal) || !fw_window_capture(g->window, true))
+            fw_game_exit(g, 1);
+         return;
+      }
+   }
    arsenal_event(g, ev);
    bool pending = e->run.pending_shot;
    shift_module().event(g, ev);
+   if (!s->shift.relay.menu)
+      s->selection = s->shift.scenery.district;
    if (restart && !fw_game_paused(g) && (!populate(s->habitat, e) || !arsenal_reset(&s->arsenal)))
       fw_game_exit(g, 1);
    if (restart && !fw_game_paused(g) && s->lab.active && s->lab.map == 0)
@@ -425,6 +511,22 @@ static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *
    shift_module().overlay(g, view, scene, out);
    arsenal_overlay(g, view, out);
    workshop_overlay(g);
+   if (s->shift.relay.menu && !s->lab.active)
+   {
+      fw_ui_canvas_t *ui = &s->shift.relay.hud;
+      fw_ui_rect_t rect = {ui->width * .5f - 243, ui->height * .5f + 110, 486, 47};
+      fw_ui_rounded_rect(ui, rect, 5, 0x151e2dfc);
+      char keys[64];
+      snprintf(keys, sizeof keys, "%s / %s", fw_bindings_hint(g->input, POWER), fw_bindings_hint(g->input, CYCLE));
+      fw_ui_key_hint(ui, (fw_ui_rect_t){rect.x + 25, rect.y + 8, 256, 31}, keys, "Map for restart");
+      fw_ui_label(
+          ui,
+          (fw_ui_rect_t){rect.x + 288, rect.y + 8, 173, 31},
+          FW_UI_BODY,
+          18,
+          0xffbd72ff,
+          destinations[s->selection].name);
+   }
    if (s->show_colliders)
    {
       fw_ui_canvas_t *hud = &s->shift.relay.hud;

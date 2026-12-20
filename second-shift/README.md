@@ -1,6 +1,6 @@
 # RogueShooter / Second Shift
 
-The last electric is leaving Platform 12. Cross the station, find the amber core and fight through the generating hall to reach the freight quay. This standalone level uses Fieldwork's Relay game mode. It has its own scenes and shaders. Concourse and its saves stay separate.
+The last electric is leaving Platform 12. Cross the station, find the amber core and fight through the generating hall to reach the freight quay. Second Shift opens at the station and includes three additional districts. All four maps use Fieldwork's Relay game mode. Concourse and its saves stay separate.
 
 ## Play on Linux
 
@@ -20,7 +20,24 @@ Unpack the Linux x86-64 archive into an empty directory and run `./second-shift`
 | E | Use the payphone or vending machine, or return to the phone after defeat |
 | Left or right arrow | Fit Overcharge or Quick Cycle when prompted |
 | Esc | Pause or resume |
-| R or Enter while paused | Restart or quit |
+| Left or right arrow while paused | Choose a map for a fresh run |
+| R while paused | Start the selected map or restart the current one |
+| Enter while paused | Quit |
+
+### Choose a route
+
+Press **Esc**, browse with **← / →** and press **R** to start fresh. **Esc** cancels the selection and resumes your run. To try a map while keeping your current run, use **F1 → Map** instead.
+
+| Map | Command-line name | Route |
+| --- | --- | --- |
+| Second Shift | `second-shift` | Platform 12, the turbine galleries and Freight Quay |
+| Saltworks | `saltworks` | Cross the spillway and the citadel on the dam crest or drop into the channels below. Follow the brine pipes to Low Tide. |
+| Kiln Row | `kiln-row` | Climb into Hot Blast, fight through the partitions at Annealing and descend past the crucible to Slag Tip. |
+| Night Mail | `night-mail` | Leave the platforms for the sorting office. Climb through Dead Letters and cross under the high line to Last Collection. |
+
+In each new district, fit the amber core in the first room. Defeat the Inspectors to open the numbered shutters and follow the route to the teal extraction ring. Watch for nine minions, including Ragwings and all four Burrling breeds. The mint **Service** sign marks a side room with a Night Call phone and a suit repair machine.
+
+Launch a particular map from the unpacked folder with `./second-shift --map night-mail` or from the project root with `make -C second-shift run ARGS="--map night-mail"`.
 
 ### Weapons and hands
 
@@ -50,7 +67,7 @@ Use **Up / Down** to select a row, **Left / Right** to choose a value, and **Ent
 | Row | What to try |
 | --- | --- |
 | Enemy | Spawn a mixed pack, a single Burrling or Ragwing, a flight of three Ragwings, an Inspector, or an empty range. Each spawn resets the shed. |
-| Map | Jump directly to Platform 12, Turbine Hall or Freight Quay with the current test loadout. Choose Test shed to return to the range. |
+| Map | Visit a station room or enter Saltworks, Kiln Row or Night Mail with the current test loadout. Choose Test shed to return to the range. |
 | Weapon | Equip any family. Number keys 1 through 8 also work. |
 | Upgrade | Press T to select a stat, then apply a free rank change, set all ranks, or test a core modifier. |
 | Item | Add a ticket, damage or repair the suit, refill ammo, or arm Night Call. Try the phone and vending machine with E. |
@@ -60,7 +77,7 @@ The three backstops count individual projectile hits and centre hits, including 
 
 Run `make -C second-shift shed` to rebuild just the test map. The keyboard regression runs as `./check --shed` from the build folder. The target `make -C second-shift showcase` records a short HUD-free gameplay clip.
 
-### Route
+### Original station route
 
 1. **Platform 12** — The signal box is on the right. Climb the steel stairs to visit the dispatch desk, or enter the canteen on the left through its side door. Clear the two Inspectors. Walk into the amber core by the red points lever and choose your upgrade. Overcharge doubles damage. Quick Cycle doubles firing speed.
 2. **Turbine Hall** — The center ramp descends between the turbines. The two outer galleries give you a higher line of sight. Clear three Inspectors to open the far shutter.
@@ -103,17 +120,36 @@ To use just the map with a standard RogueShooter build, run the following comman
 ../Fieldwork/build/debug/rogueshooter --room relay --map "$PWD/second-shift/assets/maps/second-shift.glb"
 ```
 
+### Regenerate the districts
+
+The three district GLBs ship with the game. They are fixed, curated rolls of the Roguelike floor generator. Playing or compiling the game requires no planner or Blender installation.
+
+To rebuild them, use Blender and the sibling `Roguelike` checkout with the v2 floor planner and Karst kit (tested at `b760213`). From the RogueShooter root, run
+
+```sh
+make -C ../Roguelike
+make -C second-shift districts
+make -C second-shift check-districts
+```
+
+Set `ROGUELIKE` and `PLANNER` on the districts command to override the project and executable paths. The separate `art` target rebuilds the original assets.
+
+- `art/districts.json` specifies five main rooms, one service branch, interior stamps, cover and enemy weights. `art/districts.py` passes the profile and seeds 4, 79 and 11 to the planner, then builds geometry, collision and encounters in Blender. The `CUTS` entries pair each seed with its room names and elevations.
+- Saltworks uses the Karst kit's socket checks for the twelve modules in its two dam rooms. These rooms need opposite north and south exits and custom upper and lower spawn positions. Check the connectors, landmarks and spawn points again when changing seeds.
+- The GLB marker `District` stores the map name and seed. `Roost 0` through `Roost 8` store each minion's room and breed. `Night Call` and `Repair` position services. Night Mail also places the moving train with `High line`.
+- `check-districts` drives the player through combat, the core choice, the service detour and extraction in each district. `postcards` captures stills and `district-tour` records a silent camera tour to `examples/districts.mp4` with FFmpeg, drawtext and Ubuntu fonts. All three tasks open test windows.
+
 ### Edit and verify
 
 - `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `make -C second-shift art` to regenerate the environment, actors, gloves and the sidearm, revolver, melee and throwable libraries. Save hand edits separately.
 - `assets/maps/second-shift.glb` contains the static level. The hidden box helpers are both collision and navigation inputs. The `relay_room` and `relay_kind` properties on empty nodes define encounters. `assets/shift-actors.glb` contains the moving train and the Inspector's coat and boots.
 - `shift.c` connects those assets and the Forge model to the existing Relay controller. `shaders/` contains the sky, painted materials, safety stripes and print finish. The build shares the weapon kit's noise, outline resolve and antialiasing code.
 - `art/ragwing.py` builds the nine live parts, their deformation targets, collider helpers and the spray. Run `make -C second-shift ragwing` to rebuild `assets/ragwing.glb` in Blender. The lip and cheek curves define the bite. Each tooth moves with its socket. `ragwing.c` handles flight, banking and the handoff to physics. The same build target runs `art/ragwing_sound.py` to regenerate the impact sound. Run `make -C second-shift flight` to capture the close-up, burst, dive and group in Fieldwork at 60 fps. The video mixes the in-game sounds at the two verified hit frames to keep them in sync during GPU readback.
-- `station.c` adds the shootable minions and releases debris at the end of each death animation. The positions and facing angles are in `roosts`. Keep the two extra trim boxes in `prepare` aligned with the enamel table and turbine wall panel if you edit the level.
+- `station.c` loads the district markers and manages minions and debris. The original station uses the `platform` array for positions and facing angles. Keep the two extra trim boxes in `prepare` aligned with the enamel table and turbine wall panel if you edit the station.
 - `fragments.c` runs the nine solid bodies at 480 Hz in Fieldwork’s cosmetic scene. Four short steps per 120 Hz spray update keep the thin, fast capsules from dipping through the floor. The eye uses a sphere. Each crown and foreleg uses two capsule helpers from the GLB. Jaws and shell halves use fitted boxes. They collide with scenery immediately and with one another after 0.1 seconds. Spray uses segment queries. The debris cannot move actors, hit moving doors, trigger sensors or block gunfire.
 - Each map candidate owns its own debris scene and up to nine simultaneous bursts. The gameplay record stores the hit and release decision. Host memory holds the pieces, spray and burst IDs. Restart or a restore discards the transient effects. Only the nine named solids are submitted to physics. A full scene still allows the hit, reward and spray.
 - Run `make -C second-shift compound` to export an editable Blender example, run the public SDK checks and capture all the colliders. Look in `second-shift/build/compound/` for the Blender file and Briar sheet. The left foreleg combines an oriented capsule with a tapered 12-vertex hull on one body. The right foreleg uses two boxes for comparison. See [authoring](burrlings/README.md#compound-colliders).
 - `make -C second-shift physics-check` tests the simulation without a window. `make -C second-shift impacts` records a real-time first-person shot and four half-speed close-ups to `examples/burrling-physics.mp4`.
 - `make -C second-shift colliders` records the impact sequence with live physics outlines and renders all nine pieces at the same scale for each variant. The labelled sheets and clip in `examples/` use FFmpeg with drawtext and Ubuntu fonts. Dimensions come from the shapes in the solver.
-- `make -C second-shift check` checks all 6,768 rank combinations and 46 forms, tests pursuit, vaulting, pounces, Ragwing dives and group timing, minion hits, surface contacts, pause and restart, runs two input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `make -C second-shift capture` records a silent 3D camera tour with FFmpeg. Both tasks open a test window.
+- `make -C second-shift check` checks all 6,768 rank combinations and 46 forms, tests pursuit, vaulting, pounces, Ragwing dives and group timing, minion hits, surface contacts, pause and restart, runs five input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `make -C second-shift capture` records a silent 3D camera tour with FFmpeg. Both tasks open a test window.
 - `make -C second-shift package` archives the selected build. Use `OUT=build/release SDK=../../Fieldwork/build/release` with a matching release SDK.

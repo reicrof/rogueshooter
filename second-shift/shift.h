@@ -2,13 +2,29 @@
 #include "relay/relay.h"
 #include "weapon.h"
 
+typedef enum
+{
+   SECOND_SHIFT,
+   SALTWORKS,
+   KILN_ROW,
+   NIGHT_MAIL,
+   DISTRICTS
+} District;
+
+typedef struct
+{
+   District district;
+   fw_vec3_t phone, repair, track;
+} Scenery;
+
 typedef struct
 {
    // Relay owns the controller, map, sensors, combat, audio and menus.
    Relay relay;
+   Scenery scenery;
    fw_post_shader_t print, smooth;
    const fw_part_t *electric, *coat, *boot;
-   bool custom; // The playable station supplies its own arsenal.
+   bool custom;  // The playable station supplies its own arsenal.
    bool quiet_use;
    wk_art_t carbine;
    wk_state_t gun;
