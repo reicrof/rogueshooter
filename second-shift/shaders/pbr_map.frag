@@ -18,6 +18,7 @@ layout(location=2) in float depth;
 layout(location=3) in vec3 smoothNormal;
 layout(location=0) out vec4 pixel;
 #include "stock.glsl"
+#include "paper.glsl"
 #include "shift.glsl"
 
 void main() {
@@ -31,5 +32,7 @@ void main() {
     float visibility = env.sunlight.w > 0. ? sunlightAt(env.eye-eyeDelta) : 1.;
     bool emit;
     vec3 color=shiftPaint(base,N,V,visibility,tex,emit);
+    // Paper UVs move with the geometry, including the train and Inspectors.
+    color+=surfaceGrain(tex,depth)*(emit ? .35 : 1.);
     pixel=vec4(color,emit ? -depth : depth);
 }

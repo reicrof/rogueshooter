@@ -141,6 +141,8 @@ Set `ROGUELIKE` and `PLANNER` on the districts command to override the project a
 
 ### Edit and verify
 
+- `shaders/paper.glsl` sets the print grain. The material shaders use the mesh UVs so the grain follows the paint. They blend two fixed scales based on the area covered by a pixel and fade the contrast from 2 to 38 metres of view depth. The sky uses view direction. Palette-only meshes and parts without UVs stay clean. Give new props a continuous UV patch per face to pick up the effect.
+- `shaders/grain.frag` handles the final ink, glow, vignette and muzzle flash. By then alpha holds outline and emission data. Apply depth-dependent texture before that resolve. To check motion, run `make -C second-shift district-tour`, open `examples/districts.mp4` and watch the ramp and the red shutter during the second Saltworks shot.
 - `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `make -C second-shift art` to regenerate the environment, actors, gloves and the sidearm, revolver, melee and throwable libraries. Save hand edits separately.
 - `assets/maps/second-shift.glb` contains the static level. The hidden box helpers are both collision and navigation inputs. The `relay_room` and `relay_kind` properties on empty nodes define encounters. `assets/shift-actors.glb` contains the moving train and the Inspector's coat and boots.
 - `shift.c` connects those assets and the Forge model to the existing Relay controller. `shaders/` contains the sky, painted materials, safety stripes and print finish. The build shares the weapon kit's noise, outline resolve and antialiasing code.

@@ -3,6 +3,7 @@
 #define FW_PBR
 #include "lighting.glsl"
 #include "stock.glsl"
+#include "paper.glsl"
 layout(location=0) in vec3 n;
 layout(location=1) in vec2 tex;
 layout(location=2) flat in vec4 paint;
@@ -26,5 +27,6 @@ void main(){
         c=mix(vec3(.627,.241,.221),mix(vec3(.97,.76,.47),vec3(.214,.15,.219),hazard),band);
         c*=.763+.21*key-.16*seam+.14*fibre(panel*vec2(14.,2.));
     }
+    c+=surfaceGrain(tex,depth)*(glow ? .35 : 1.);
     pixel=vec4(c,glow ? -depth : depth);
 }

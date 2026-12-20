@@ -11,9 +11,11 @@ vec3 shiftPaint(vec3 base,vec3 n,vec3 v,float vis,vec2 uv,out bool emit) {
     float rim=1.-smoothstep(.04,.27,abs(dot(n,v)));
     float enamel=step(1.23*base.r,base.g);
     float oxide=smoothstep(.06,.28,base.r-base.g);
-    float streak=fibre(uv*vec2(19.,1.1));
-    float patina=fibre(uv*4.1+streak*.53);
-    float chip=fibre(uv*32.);
+    float span=max(length(dFdx(uv)),length(dFdy(uv)));
+    vec2 brush=uv*vec2(19.,1.1);
+    float streak=printedFibre(brush,max(length(dFdx(brush)),length(dFdy(brush))));
+    float patina=printedFibre(uv*4.1+streak*.53,span*4.1);
+    float chip=printedFibre(uv*32.,span*32.);
     float wear=smoothstep(.62,.73,.47*patina+.21*streak+.32*chip);
     vec3 tint=mix(base,vec3(.46,.228,.171),wear*.84);
     vec3 c=ink+tint*vec3(.332,.29,.306)+vec3(.022,.016,.049)*n.y;
