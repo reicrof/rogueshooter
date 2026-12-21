@@ -30,6 +30,13 @@ if __name__=='__main__':
     here=Path(__file__).resolve().parent
     sys.path.insert(0,str(here))
     sys.path.append(str(here.parents[1]/'weapon-kit/build/blender-py'))
-    dest=Path(sys.argv[sys.argv.index('--')+1]) if '--' in sys.argv else here/'assets'
+    args=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
+    dest=Path(next((arg for arg in args if arg!='--gibs-only'),here/'assets'))
     for name in ['Briar','Ripsaw','Hoarfrost','Nightbloom']:
-        save_skin(dest,bpy.data.objects[name])
+        mesh=bpy.data.objects[name]
+        if '--gibs-only' in args:
+            from fracture import fracture
+            mesh.parent.location=(0,0,0)
+            fracture(dest,mesh)
+        else:
+            save_skin(dest,mesh)

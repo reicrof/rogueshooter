@@ -42,17 +42,37 @@ def check_cut(glb,blob,node,primitive,positions):
         # A shared edge or vertex is fine. Only positive area overlap fights.
         return any(all(side(t[i-1],t[i],p)<=1e-12 for p in u) for i in range(3))
 
+    # The recessed cap is no longer flat. Select the lower atlas island
+    # and check its projection, including both raised and inset triangles.
+    uv=glb['accessors'][primitive['attributes']['TEXCOORD_0']]
+    view=glb['bufferViews'][uv['bufferView']]
+    assert uv['componentType']==5126 and uv['type']=='VEC2' and 'byteStride' not in view
+    start=view.get('byteOffset',0)+uv.get('byteOffset',0)
+    coords=list(struct.iter_unpack('<2f',blob[start:start+uv['count']*8]))
     cap=[]
+    depth=[]
     for i in range(0,len(indices),3):
-        xyz=[positions[j] for j in indices[i:i+3]]
-        if any(abs(p[0]+node['translation'][0])>1e-7 for p in xyz):continue
+        ids=indices[i:i+3]
+        cut=[coords[j][1]>.5 for j in ids]
+        assert all(cut) or not any(cut), (node['name'],'triangle crosses atlas islands')
+        if not all(cut):continue
+        xyz=[positions[j] for j in ids]
+        sign=-1 if node['name']=='Husk0' else 1
+        depth.extend(sign*(p[0]+node['translation'][0]) for p in xyz)
         tri=[p[1:] for p in xyz]
         if node['name']=='Husk1':tri.reverse()
         assert side(*tri)>0, (node['name'],'inverted or degenerate cut')
-        for other in cap:
+        (a,b),(c,d)=((min(v),max(v)) for v in zip(*tri))
+        cap.append((a,b,c,d,tri))
+    assert cap and max(depth)>.01 and min(depth)>-.003, (node['name'],'missing or invalid relief')
+    # Sweep along Y to avoid a quadratic all-pairs test on the finer surface.
+    active=[]
+    for a,b,c,d,tri in sorted(cap):
+        active=[entry for entry in active if entry[0]>a]
+        for _,lo,hi,other in active:
+            if lo>=d or hi<=c:continue
             assert separated(tri,other) or separated(other,tri), (node['name'],'overlapping cut faces')
-        cap.append(tri)
-    assert cap, (node['name'],'missing cut')
+        active.append((b,c,d,tri))
 
 
 def header(path):

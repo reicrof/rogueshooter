@@ -578,6 +578,53 @@ static void sheet_scene(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    scene->parts = (fw_parts_t){parts, GIB_COUNT};
 }
 
+// Turn the inside of the husk and the back of the globe towards the camera.
+// This uses the same meshes, material and resolve passes as a live breakup.
+static bool start_tissue(fw_game_t *g)
+{
+   ((Run *)g->state)->tour = true;
+   return station_module().init(g) && fw_window_capture(g->window, false);
+}
+
+static fw_camera_t tissue_camera(const fw_game_t *g, float alpha)
+{
+   (void)g;
+   (void)alpha;
+   return (fw_camera_t){.eye = {0, 1, 3}, .ortho_height = .294f};
+}
+
+static void tissue_scene(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
+{
+   const Run *test = ctx->state;
+   const Station *s = &test->station;
+   static const fw_environment_t env = {.atmosphere_tint = {.096f, .211f, .266f}};
+   scene->environment = &env;
+   fw_part_batch_t *parts = fw_alloc_push_struct_array(ctx->frame, fw_part_batch_t, 3);
+   fw_part_pose_t *poses = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, 3);
+   for (int i = 0; i < 3; i++)
+   {
+      float yaw = (float[]){-1.37f, 2.92f, 1.20f}[i];
+      poses[i] = (fw_part_pose_t){
+          .origin = {(i - 1) * .211f, 1, 0},
+          .x = {cosf(yaw), 0, -sinf(yaw)},
+          .y = {0, 1, 0},
+          .z = {sinf(yaw), 0, cosf(yaw)}};
+      unsigned piece = sheet_order[i];
+      parts[i] = (fw_part_batch_t){.part = s->parts[test->frame][piece], .poses = poses + i, .count = 1};
+   }
+   scene->parts = (fw_parts_t){parts, 3};
+}
+
+static void tissue_frame(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   char path[64];
+   snprintf(path, sizeof path, "tissue-%u.png", test->frame);
+   CHECK(readback(g->renderer, info, test->capture_target, path));
+   if (++test->frame == BURRLINGS)
+      fw_game_exit(g, 0);
+}
+
 static void sheet_frame(fw_game_t *g, fw_frame_info_t info)
 {
    Run *test = g->state;
@@ -1825,6 +1872,17 @@ int main(int argc, char **argv)
       m.init = menu_title;
       m.camera = relay_camera;
       m.presented = menu_check;
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--tissue"))
+   {
+      cfg.width = 1360;
+      cfg.height = 560;
+      m.fixed_update = NULL;
+      m.event = NULL;
+      m.init = start_tissue;
+      m.camera = tissue_camera;
+      m.build_scene = tissue_scene;
+      m.presented = tissue_frame;
    }
    else if (argc > 1 && !strcmp(argv[1], "--collider-sheet"))
    {

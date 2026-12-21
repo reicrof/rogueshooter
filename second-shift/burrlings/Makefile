@@ -3,7 +3,7 @@ OUT := ../build
 FW := ../../../Fieldwork
 SDL_LIBS := $(shell pkg-config --libs sdl3 2>/dev/null || echo "$(FW)/.sdk/lib/libSDL3.a")
 SDL_INCLUDE := -I$(FW)/.sdk/include $(shell pkg-config --cflags sdl3 2>/dev/null)
-.PHONY: all base art run poses movie export verify
+.PHONY: all base art run poses movie export tissue verify
 all: base
 	$(MAKE) $(OUT)/burr/burrlings
 base:
@@ -13,6 +13,9 @@ art:
 	$(MAKE) verify
 export:
 	blender -b --factory-startup -noaudio burrlings.blend -t 4 --python-exit-code 1 -P "$(abspath export.py)"
+	$(MAKE) verify
+tissue:
+	blender -b --factory-startup -noaudio burrlings.blend -t 4 --python-exit-code 1 -P "$(abspath export.py)" -- "$(abspath assets)" --gibs-only
 	$(MAKE) verify
 verify: bake
 	mkdir -p $(OUT)

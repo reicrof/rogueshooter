@@ -54,14 +54,27 @@ def seal_husk(pieces,center):
     degree=Counter(i for edge in edges for i in edge)
     heart=index(center)
     edges.update((i,heart) for i,n in degree.items() if n==1 and i!=heart)
-    verts,_,triangles,*_=delaunay_2d_cdt(points,sorted(edges),[],1,1e-7)
+    # Interior samples only. The two meshes keep exactly the same rim, and
+    # no second, coplanar skin is needed to shade the open side.
+    from tissue import CUT,relief
+    seam=len(points)
+    for i in range(-12,13):
+        for j in range(-10,11):
+            y,z=i*.0071+.0019*sin(i+j*4), .1+j*.007+.0018*cos(i*5-j)
+            if abs(relief(y,z))>.00001:
+                points.append(Vector((y,z)))
+    verts,_,triangles,origins,*_=delaunay_2d_cdt(points,sorted(edges),[],1,1e-7)
     assert triangles, 'Missing husk cross-section'
-    for tri in triangles:
-        face=[Vector((center.x,*verts[i])) for i in tri]
-        slot=6 if sum(p.z for p in face)<3*center.z else 5
-        # CCW in YZ faces +X, out of the negative half.
-        pieces['Husk0'].append((face,slot,False))
-        pieces['Husk1'].append((face[::-1],slot,False))
+    # Intersections of the original layer contours have no source vertex.
+    # Keep them and every original vertex anchored to the fracture plane.
+    depths=[relief(*p) if ids and min(ids)>=seam else 0. for p,ids in zip(verts,origins)]
+    for half in range(2):
+        # The same winding projected onto YZ proves the cut cannot fold
+        # back over itself. Pull its interior into each shell independently.
+        cap=[Vector((center.x+(1 if half else -1)*depth,*p)) for p,depth in zip(verts,depths)]
+        for tri in triangles:
+            face=[cap[i] for i in tri]
+            pieces['Husk'+str(half)].append((face[::-1] if half else face,CUT,True))
 
 
 # Shadow, stain, body, lit edge, highlight. Keep the same hue in the
@@ -190,6 +203,7 @@ def collision_children(source, part, coords):
 
 
 def fracture(folder,source):
+    import tissue
     rig=source.parent
     action=rig.animation_data.action
     rig.animation_data.action=bpy.data.actions['Burst']
@@ -205,6 +219,10 @@ def fracture(folder,source):
         points=[posed.vertices[i].co.copy() for i in face.vertices]
         slot=int(uv[face.loop_start].uv.x*16)
         part=groups[face.vertices[0]]
+        # Ring-coloured globe behind the iris. Leave the dark slit and
+        # corneal limbus on their original palette swatches.
+        if part=='Eye' and slot==9 and max(p.y for p in points)>-.077:
+            slot=tissue.SCLERA
         if part!='Husk':
             pieces[part].append((points,slot,face.use_smooth))
             continue
@@ -218,9 +236,7 @@ def fracture(folder,source):
     assert len(pieces)==9, list(pieces)
     liquid(pieces)
     fluid=paint(source.name)
-    mat=source.data.materials[0].copy()
-    mat.name='Burrling debris'
-    mat.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value=.713
+    mat=tissue.material(source)
     bpy.ops.object.select_all(action='DESELECT')
     objects=[]
     for name,polys in sorted(pieces.items()):
@@ -228,7 +244,8 @@ def fracture(folder,source):
         for points,slot,smooth in polys:
             row=[]
             for p in points:
-                key=tuple(round(x,7) for x in p)
+                # Keep the interior normals separate from the hard shell lip.
+                key=(slot==tissue.CUT,*(round(x,7) for x in p))
                 if key not in indices:
                     indices[key]=len(coords)
                     coords.append(p)
@@ -246,7 +263,9 @@ def fracture(folder,source):
         tex=mesh.uv_layers.new(name='Palette').data
         for f,(slot,smooth) in zip(mesh.polygons,colors):
             f.use_smooth=smooth
-            for idx in f.loop_indices:tex[idx].uv=((slot+.5)/16,.5)
+            for idx in f.loop_indices:
+                p=coords[mesh.loops[idx].vertex_index]
+                tex[idx].uv=((slot+.5)/16,.5) if name in EFFECTS else tissue.uv(p,slot)
         mesh.update()
         obj=bpy.data.objects.new(name,mesh)
         bpy.context.collection.objects.link(obj)
