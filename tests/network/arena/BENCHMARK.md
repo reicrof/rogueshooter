@@ -1,14 +1,91 @@
 # Relay network benchmark
 
-## Nearby priority
+## Adaptive priority and movement prediction
 
-Relay uses compact poses and a six-metre priority radius by default.
+Relay now uses a six-metre distance scale, speed, approach direction and
+time waiting for an update. The client predicts prop motion for up to
+100 ms. These settings are independent. The old configuration uses a
+fixed six-metre radius and interpolates between received snapshots.
+
+### Cost and delivery
+
+One eight-second headless match per row on a Linux Ryzen 5 3600X, alternating
+which policy ran first at each size. The local host and two groups of eight
+clients shared the machine. The simulation ran at 60 Hz with 30 publications
+per second, compact poses, a 1,024-byte state packet limit and all props
+in motion. Download and upload are QUIC bytes per second per client. Server
+time includes simulation and publishing. CPU combines both processes over
+the middle six seconds, with 100% equal to one logical core.
+
+| Props | Configuration | Down B/s | Up B/s | Server p95 ms | CPU | Slowest initial sync ms | Near updates/s | Near p95 gap ms | Far p95 gap ms |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 48 | Old | 33,965 | 15,677 | 0.278 | 23.8% | 67 | 28.32 | 33 | 33 |
+| 48 | New | 34,267 | 15,446 | 0.350 | 25.5% | 67 | 28.25 | 33 | 33 |
+| 256 | Old | 36,429 | 15,334 | 0.855 | 28.0% | 500 | 29.16 | 33 | 433 |
+| 256 | New | 35,902 | 15,088 | 0.920 | 26.5% | 567 | 29.68 | 33 | 400 |
+| 512 | Old | 35,895 | 15,095 | 1.632 | 32.2% | 1,733 | 27.76 | 50 | 1,350 |
+| 512 | New | 35,922 | 15,359 | 2.208 | 31.2% | 1,367 | 28.45 | 33 | 1,650 |
+| 1,024 | Old | 35,781 | 15,305 | 4.640 | 43.3% | 3,467 | 15.81 | 100 | 3,283 |
+| 1,024 | New | 35,803 | 15,119 | 4.761 | 47.0% | 2,767 | 13.85 | 167 | 3,150 |
+
+Near and far delivery metrics average the two client process reports.
+Initial sync ends when the last client has seen all prop slots. No
+measured tick exceeded 16.67 ms. Short runs make small timing differences
+noisy. The new policy adds server work without adding fields to the wire.
+
+### Accuracy on the same packets
+
+In a separate eight-second match per policy and size, the host ran both
+samplers on its first client's decoded packets. Each row compares nearby
+props within six metres of the authoritative player at the same server
+tick. Each pair of consecutive publications gives two samples, one at
+the previous publication and one halfway to the next. Missing or recycled
+props and gaps in publication history are excluded. Step error measures
+the difference between displayed and true displacement over one tick.
+Sampling time is the mean for **all** props per sample. Each arrow goes
+from ordinary interpolation to prediction on the same input.
+
+| Props | Policy | Mean error mm | p95 error mm | p95 step error mm | Sampling µs |
+|---:|---|---:|---:|---:|---:|
+| 48 | Fixed | 2.06 → 2.77 | 3.9 → 11.5 | 12.9 → 14.7 | 1.4 → 3.6 |
+| 48 | Adaptive | 2.06 → 2.78 | 3.9 → 11.5 | 12.9 → 14.7 | 1.4 → 3.3 |
+| 256 | Fixed | 2.88 → 2.69 | 13.6 → 13.3 | 23.1 → 23.1 | 4.1 → 16.5 |
+| 256 | Adaptive | 2.79 → 2.76 | 13.7 → 14.3 | 23.1 → 23.1 | 3.7 → 16.2 |
+| 512 | Fixed | 14.03 → 6.64 | 59.0 → 23.0 | 51.6 → 23.6 | 7.5 → 26.0 |
+| 512 | Adaptive | 11.27 → 6.14 | 57.6 → 25.9 | 43.9 → 25.2 | 7.2 → 28.2 |
+| 1,024 | Fixed | 41.93 → 20.54 | 127 → 60.4 | 87.3 → 45.4 | 12.5 → 46.1 |
+| 1,024 | Adaptive | 49.53 → 30.11 | 189 → 136 | 80.0 → 54.1 | 13.1 → 49.3 |
+
+At 512 props the new defaults cut nearby p95 position error by 56%.
+The tradeoff was a higher distant p95 error, from 1.80 m to 2.48 m.
+At 1,024 props the new defaults lowered mean nearby error and step error,
+but nearby p95 position error rose from 127 to 136 mm. Adaptive delivery
+reached every client sooner and reduced nearby p95 update age from 333
+to 133 ms while allowing longer gaps for some objects. Choose
+`--fixed-radius` with prediction when accuracy inside the radius is the
+priority. At 48 props ordinary interpolation was already more accurate.
+These are loopback results. Prediction cannot cover multi-second delivery
+gaps or anticipate impacts.
+
+To reproduce from the project root, run the following commands separately.
+The last two enable the accuracy report. Keep it off for CPU measurements.
+
+```sh
+python3 tests/network/arena/play.py --mode bench --loopback --port 41710 --seconds 8 --props 48 256 512 1024 --fixed-radius --no-prediction
+python3 tests/network/arena/play.py --mode bench --loopback --port 41720 --seconds 8 --props 48 256 512 1024
+python3 tests/network/arena/play.py --mode bench --loopback --port 41730 --seconds 8 --props 48 256 512 1024 --fixed-radius --motion-report
+python3 tests/network/arena/play.py --mode bench --loopback --port 41740 --seconds 8 --props 48 256 512 1024 --motion-report
+```
+
+## Original fixed-radius priority
+
+These earlier measurements used compact poses and a six-metre cutoff.
 To repeat the comparison from the project root, run both commands and
 then repeat them in reverse order.
 
 ```sh
-python3 tests/network/arena/play.py --mode bench --loopback --port 41710 --seconds 8 --props 48 256 512 1024 --round-robin
-python3 tests/network/arena/play.py --mode bench --loopback --port 41711 --seconds 8 --props 48 256 512 1024
+python3 tests/network/arena/play.py --mode bench --loopback --port 41710 --seconds 8 --props 48 256 512 1024 --round-robin --no-prediction
+python3 tests/network/arena/play.py --mode bench --loopback --port 41711 --seconds 8 --props 48 256 512 1024 --fixed-radius --no-prediction
 ```
 
 The two policies use the same binary, transport, player priority and

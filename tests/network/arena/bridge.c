@@ -35,17 +35,19 @@ static bool actor_position(void *user, fw_entity_id_t id, fw_entity_ref_t ref, f
    return true;
 }
 
-bool relay_enable(fw_net_t *session, unsigned limit, bool compact, float radius, Lz4Report *report)
+bool relay_enable(fw_net_t *session, RelayOptions options)
 {
-   fw_replication_config_t config = {.capacity = FIRST_PROP + limit,
+   fw_replication_config_t config = {.capacity = FIRST_PROP + options.limit,
                                      .types = types,
                                      .type_count = COUNT(types),
                                      .priority_slots = FIRST_PROP,
-                                     .nearby_radius = radius,
+                                     .nearby_radius = options.radius,
+                                     .adaptive_priority = options.adaptive,
+                                     .prediction_ms = options.prediction_ms,
                                      .position = actor_position,
-                                     .compact_poses = compact,
-                                     .observe_packet = report ? lz4_record : NULL,
-                                     .user = report};
+                                     .compact_poses = options.compact,
+                                     .observe_packet = options.report ? lz4_record : NULL,
+                                     .user = options.report};
    return fw_replication_enable(session, &config);
 }
 
@@ -134,4 +136,16 @@ uint64_t relay_prop(fw_net_t *client, unsigned index, RelayProp *prop)
       return 0;
    memcpy(prop, v->object, sizeof(*prop));
    return v->tick;
+}
+
+bool relay_sample_prop(const fw_net_t *client, unsigned index, double tick, RelayProp *prop)
+{
+   const fw_replica_t *v = fw_replica_at(client, FIRST_PROP + index);
+   if (!v || v->kind != PROP)
+      return false;
+   fw_body_pose_t pose = fw_replica_pose_at(client, v->id, tick);
+   memcpy(prop->position, &pose.position, sizeof(prop->position));
+   memcpy(prop->rotation, pose.rotation, sizeof(prop->rotation));
+   prop->generation = ((const RelayProp *)v->object)->generation;
+   return true;
 }

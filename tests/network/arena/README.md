@@ -78,11 +78,12 @@ The original cargo stays in play.
 The C adapter in [bridge.c](bridge.c) registers match information, 16
 players and one record per active prop in a Fieldwork entity registry.
 A publication gives the player's own record first priority. The roster
-gets up to half of the 1,024-byte budget including that player. With
-`.nearby_radius = 6.f` the host prefers moving props within six metres
-of each player. A third of the remaining space goes to the normal rotation
-first so distant changes still get through. Unused space goes back to that
-rotation. Each packet can be
+gets up to half of the 1,024-byte budget including that player. Relay
+enables Fieldwork's `.adaptive_priority` with a six-metre distance scale.
+Faster objects and objects moving toward a player get a boost. Waiting
+time and an initial delivery bonus help other objects catch up. The
+ordinary rotation gets first use of an eighth of the remaining space.
+Each packet can be
 applied independently. The last acknowledged values are the baseline for
 the next delta. Recycled balls carry a generation with their pose, so
 the renderer can distinguish a replacement even when the match-wide drop
@@ -97,6 +98,18 @@ within ±32.767 m (6 bytes) and uses 4 bytes for a unit quaternion. A
 position outside that range escapes to full precision. `--raw-poses`
 preserves all seven floats. Actor movement and aim here stay full precision.
 
+For prop rendering the client sets `.prediction_ms = 100` and calls
+`fw_replica_pose_at` with the same fractional tick used for players.
+Fieldwork estimates motion from successive position fields, interpolates
+rotation and blends corrections. The forecast is bounded and settles back
+to the last known position during long gaps. A new drop generation resets
+the prediction. Display poses never change host physics or hit decisions.
+
+Use `--fixed-radius` to select the earlier six-metre cutoff or
+`--round-robin` to give all props equal priority. Use
+`--no-prediction` to display the original snapshot interpolation. The
+combination `--fixed-radius --no-prediction` reproduces the earlier policy.
+
 A 30 Hz publication rate does not guarantee a 30 Hz update per prop.
 Resting props cost nothing once acknowledged. During large all-moving
 stress tests, a prop may be older than the server's shot history. A shot
@@ -110,6 +123,18 @@ how far the prop's update tick trails the focus tick. Gap measures the
 time between consecutive distinct updates. Both use server time, exclude
 initial discovery and cap at ten seconds. A resting prop can be current
 even when its last update is old. Use moving props for this comparison.
+`initial_sync_max_ms` reports the slowest client in each process from
+first publication to seeing all reported slots, measured in server ticks.
+It is -1 if any client still lacks a slot.
+
+For a paired accuracy comparison, add `--motion-report` to a benchmark.
+The host samples both display paths on its first client against actual
+positions at the matching server ticks. The paired comparison enables
+pose history even when displaying the old interpolator. It excludes
+missing slots, occupant changes and gaps in the snapshot pair. The near
+group here uses true server distance. `p95_step_error_mm` measures the
+error in movement over one tick, including corrections when data arrives.
+`motion_cost` times sampling alone. Run without the report for CPU tests.
 
 ## Scale tests
 
@@ -123,6 +148,8 @@ original 24 props and let players spawn more. High counts are for testing.
 ```sh
 make -C tests/network/arena test-network
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512
+python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --fixed-radius --no-prediction
+python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 256 512 1024 --motion-report
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --round-robin
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --raw-poses
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --lz4-report

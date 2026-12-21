@@ -729,7 +729,7 @@ struct Screen
       glEnable(GL_FOG);
       glCallList(scene + Yard);
       double remoteTick = v.remote.tick(now);
-      Props props = v.remote.sampleProps(remoteTick);
+      Props props = v.remote.sampleProps(remoteTick, v.propView);
       glCallList(scene + (recent(uint32_t(remoteTick), props.lastDrop, 5) ? Flash : Target));
       if (v.remote.count)
          drawProps(props, scene + Crate, scene + Ball, scene + DroppedBall);

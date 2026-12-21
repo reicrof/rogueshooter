@@ -31,7 +31,14 @@ typedef struct RelayInfo
 } RelayInfo;
 
 typedef struct RelayRegistry RelayRegistry;
-bool relay_enable(fw_net_t *session, unsigned limit, bool compact, float radius, Lz4Report *report);
+typedef struct RelayOptions
+{
+   unsigned limit, prediction_ms;
+   float radius;
+   bool compact, adaptive;
+   Lz4Report *report;
+} RelayOptions;
+bool relay_enable(fw_net_t *session, RelayOptions options);
 RelayRegistry *relay_create(unsigned limit);
 void relay_destroy(RelayRegistry *registry);
 bool relay_focus(RelayRegistry *registry, fw_net_t *host, fw_peer_t peer, unsigned index, uint32_t ack);
@@ -40,6 +47,7 @@ bool relay_publish(RelayRegistry *registry, fw_net_t *host, uint32_t tick, const
 bool relay_info(fw_net_t *client, RelayInfo *info);
 uint64_t relay_actor(fw_net_t *client, unsigned index, RelayActor *actor, uint64_t *ack);
 uint64_t relay_prop(fw_net_t *client, unsigned index, RelayProp *prop);
+bool relay_sample_prop(const fw_net_t *client, unsigned index, double tick, RelayProp *prop);
 #ifdef __cplusplus
 }
 #endif

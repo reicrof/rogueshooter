@@ -231,6 +231,15 @@ static void propHistory()
 
 static void propFreshness()
 {
+   MotionReport::Distribution samples;
+   assert(samples.p95() == 0);
+   for (int i = 0; i < 19; ++i)
+      samples.add(10.07f);
+   samples.add(42123);
+   assert(fabsf(samples.p95() - 10.1f) < .001f);
+   samples.add(42123);
+   assert(samples.p95() == 42123);
+
    Freshness stats;
    // A stale pose contributes age at each observation, and one gap when
    // its replacement arrives. Elapsed server time includes lost packets.

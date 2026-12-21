@@ -29,7 +29,7 @@ def stage(ssh, profile=False):
         return None
     files = io.BytesIO()
     with tarfile.open(fileobj=files, mode="w:gz") as archive:
-        for file in ("world.h", "props.h", "props.cpp", "precision.h", "session.h", "motion.h", "render.h", "media.h",
+        for file in ("world.h", "props.h", "props.cpp", "precision.h", "session.h", "motion.h", "motion_report.h", "render.h", "media.h",
                      "bridge.h", "bridge.c", "lz4_report.h", "lz4_report.c",
                      "main.cpp", "precision.cpp", "unit.cpp", "stress.cpp", "render_stress.cpp", "Makefile"):
             archive.add(HERE / file, arcname=file)
@@ -82,6 +82,10 @@ def pair(ssh, remote, local_ip, mac_ip, host, port, mode, seconds, capture, prop
     label = mode if props == 24 else f"{mode}-{props}"
     if "--round-robin" in flags:
         label += "-round-robin"
+    if "--fixed-radius" in flags:
+        label += "-fixed"
+    if "--no-prediction" in flags:
+        label += "-linear"
     names = ("linux", "neo") if ssh else ("local-host", "local-client")
     logs = [OUT / f"{label}-{host}-{name}.log" for name in names]
     private = tempfile.TemporaryDirectory(prefix="relay149.")
@@ -139,7 +143,7 @@ def pair(ssh, remote, local_ip, mac_ip, host, port, mode, seconds, capture, prop
             for file in logs:
                 lines = file.read_text().strip().splitlines()
                 for line in lines[:-1]:
-                    if line.startswith(("traffic ", "freshness ", "lz4 ", "server_ms ", "frame_ms ")):
+                    if line.startswith(("traffic ", "freshness ", "motion ", "motion_cost ", "lz4 ", "server_ms ", "frame_ms ")):
                         print(file.name, line, flush=True)
                 print(file.name, lines[-1] if lines else "no output", flush=True)
                 if mode == "load" and not any(re.match(r"frame_ms count=[1-9]", line) for line in lines):
@@ -179,13 +183,25 @@ def main():
     parser.add_argument("--seconds", type=int, default=45)
     parser.add_argument("--capture", action="store_true", help="save test frames from both graphics checks")
     parser.add_argument("--raw-poses", action="store_true", help="send uncompressed poses in network matches")
-    parser.add_argument("--round-robin", action="store_true", help="disable nearby prop priority on the host")
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--round-robin", action="store_true", help="disable nearby prop priority on the host")
+    policy.add_argument("--fixed-radius", action="store_true", help="use the original six-metre cutoff")
+    parser.add_argument("--no-prediction", action="store_true", help="use the original snapshot interpolator")
+    parser.add_argument("--motion-report", action="store_true", help="compare both samplers against host history")
     parser.add_argument("--lz4-report", action="store_true", help="report LZ4 compression measurements")
     parser.add_argument("--loopback", action="store_true", help="run both sides of a headless benchmark locally")
     args = parser.parse_args()
     flags = []
     if args.round_robin:
         flags.append("--round-robin")
+    if args.fixed_radius:
+        flags.append("--fixed-radius")
+    if args.no_prediction:
+        flags.append("--no-prediction")
+    if args.motion_report:
+        if args.mode not in ("bench", "load", "smoke"):
+            parser.error("--motion-report requires bench, load or smoke")
+        flags.append("--motion-report")
     if args.raw_poses:
         flags.append("--raw-poses")
     if args.lz4_report:

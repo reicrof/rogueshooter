@@ -26,9 +26,10 @@ all: $(OUT)/relay $(OUT)/precision
 test: $(OUT)/unit
 	$(OUT)/unit
 test-network:
-	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24120 --seconds 5 --props 24 256 --lz4-report
+	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24120 --seconds 5 --props 24 256 --lz4-report --motion-report
 	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24121 --seconds 5 --props 256 --raw-poses
-	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24125 --seconds 5 --props 256 --round-robin
+	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24131 --seconds 5 --props 256 --round-robin
+	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24132 --seconds 5 --props 256 --fixed-radius --no-prediction
 benchmarks: $(OUT)/stress $(OUT)/render_stress
 engine-path:
 	@echo "$(abspath $(ENGINE))"
@@ -48,12 +49,12 @@ $(OUT)/%.o: %.c Makefile | fieldwork
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MD -MP -c $< -o $@
 -include $(wildcard $(OUT)/*.d)
 
-$(OUT)/relay $(OUT)/unit: LDLIBS += $(SSL_LIBS)
+$(OUT)/relay $(OUT)/unit $(OUT)/render_stress: LDLIBS += $(SSL_LIBS)
 $(OUT)/relay $(OUT)/render_stress: LDLIBS += $(MEDIA_LIBS)
 $(OUT)/relay: $(OUT)/main.o $(GAME)
 $(OUT)/unit: $(OUT)/unit.o $(GAME)
 $(OUT)/precision: $(OUT)/precision.o $(CORE)
 $(OUT)/stress: $(OUT)/stress.o $(OUT)/props.o $(CORE)
-$(OUT)/render_stress: $(OUT)/render_stress.o $(OUT)/props.o $(CORE)
+$(OUT)/render_stress: $(OUT)/render_stress.o $(GAME)
 $(OUT)/relay $(OUT)/unit $(OUT)/precision $(OUT)/stress $(OUT)/render_stress:
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

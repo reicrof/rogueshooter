@@ -2,6 +2,7 @@
 #include "bridge.h"
 #include "precision.h"
 #include "motion.h"
+#include "motion_report.h"
 #include <chrono>
 #include <cstdio>
 #include <deque>
@@ -12,7 +13,7 @@
 
 namespace relay
 {
-constexpr float NEARBY_RADIUS = 6.f;
+enum class Priority { RoundRobin, Nearby, Adaptive };
 using Clock = std::chrono::steady_clock;
 inline double seconds()
 {
@@ -22,7 +23,8 @@ struct Config
 {
    std::string local, other, cert, privateKey;
    uint16_t port = 0;
-   bool raw = false, lz4 = false, nearby = true;
+   Priority priority = Priority::Adaptive;
+   bool raw = false, lz4 = false, predict = true, motionReport = false;
    uint64_t key = 0;
    bool host = false, autoPlay = false, headless = false, watch = false, offscreen = false;
    int lane = 0, duration = 0, initialProps = INITIAL_PROPS;
@@ -31,6 +33,7 @@ struct Config
 };
 struct View
 {
+   const fw_net_t *propView = nullptr;
    LocalMotion local{};
    RemoteMotion remote{};
    float median = 0, tail = 0, confirmation = 0, hitMs = 0, peerRtt = 0;
@@ -70,8 +73,18 @@ inline Connection connect(const Config &cfg, bool listen, Lz4Report *report = nu
    net.cert = net.roots = cfg.cert.c_str();
    net.key = cfg.privateKey.c_str();
    Connection result(listen ? fw_net_listen(&net) : fw_net_connect(&net), fw_net_disconnect);
-   float radius = listen && cfg.nearby ? NEARBY_RADIUS : 0;
-   if (!result || !relay_enable(result.get(), cfg.limit(), !cfg.raw, radius, report))
+   RelayOptions options{};
+   options.limit = cfg.limit();
+   options.compact = !cfg.raw;
+   options.report = report;
+   if (listen)
+   {
+      options.radius = cfg.priority == Priority::RoundRobin ? 0 : NEARBY_RADIUS;
+      options.adaptive = cfg.priority == Priority::Adaptive;
+   }
+   else if (cfg.predict || cfg.motionReport)
+      options.prediction_ms = 100;
+   if (!result || !relay_enable(result.get(), options))
       throw std::runtime_error("cannot open Fieldwork session or enable replication");
    return result;
 }
@@ -267,6 +280,7 @@ struct Client
    Brain brain{};
    Frame state{}, incoming{};
    int id = 0, snapshots = 0, gaps = 0;
+   uint32_t firstTick = 0, completeTick = 0;
    std::vector<uint64_t> ticks;
    uint64_t updates = 0, possible = 0;
    double lastSample = 0, propSeconds = 0;
@@ -321,6 +335,9 @@ struct Client
          propSeconds += info.count * (now - lastSample);
       }
       lastSample = steady ? now : 0;
+      if (!firstTick)
+         firstTick = s.tick;
+      bool complete = true;
       for (int i = 0; i < info.count; ++i)
       {
          RelayProp src;
@@ -329,6 +346,7 @@ struct Client
          {
             // A nearby slot can arrive before any of its predecessors.
             p.received[i] = Props::missing;
+            complete = false;
             ticks[i] = 0;
             continue;
          }
@@ -344,6 +362,8 @@ struct Client
             ++updates;
          ticks[i] = updated;
       }
+      if (complete && !completeTick)
+         completeTick = s.tick;
       // The local player must keep receiving corrections even if the
       // initial prop datagram was lost or the registry is still filling.
       return true;
@@ -359,6 +379,7 @@ struct Session
    bool held = false, running = true, allJoined = false;
    Samples pings, confirmations, hitTimes, hostTime;
    Freshness freshness[2];
+   MotionReport motionReport;
    uint32_t seq = 0, confirmed = 0;
    Input pending[256]{};
    double sent[256]{};
@@ -372,6 +393,8 @@ struct Session
          server = std::make_unique<Server>(cfg);
       for (int i = 0; i < N / 2; i++)
          clients[i].init(2 * i + cfg.lane, cfg);
+      if (cfg.predict)
+         view.propView = clients[0].net.get();
    }
    void confirm(uint32_t ack)
    {
@@ -419,6 +442,8 @@ struct Session
          double now = seconds();
          view.local.reconcile(cl.state.a[id], a, seq, ack, s.tick, pending, now);
          view.remote.push(s, now);
+         if (server && cfg.motionReport && info.online == N && s.tick > FW_TICK_RATE)
+            motionReport.add(view.remote, cl.net.get(), server->world, id);
          view.gaps = cl.gaps;
          view.peers = info.online;
          view.peerRtt = info.ping[1 - id];
@@ -567,14 +592,22 @@ struct Session
          double elapsed = seconds() - measure;
          double tx = double(end.bytes_sent - baseline.bytes_sent) / elapsed;
          double rx = double(end.bytes_received - baseline.bytes_received) / elapsed;
+         const char *policy = cfg.priority == Priority::Adaptive ? "adaptive" :
+                              cfg.priority == Priority::Nearby ? "nearby" : "round-robin";
          printf("traffic mode=%s seconds=%.3f down_Bps_per_peer=%.1f up_Bps_per_peer=%.1f server_Bps=%.1f policy=%s\n",
-                cfg.raw ? "raw" : "compact", elapsed, tx / N, rx / N, tx, cfg.nearby ? "nearby" : "round-robin");
+                cfg.raw ? "raw" : "compact", elapsed, tx / N, rx / N, tx, policy);
+         if (cfg.motionReport)
+            motionReport.report();
          if (cfg.lz4)
             lz4_print(&server->compression);
       }
       const auto &first = clients[0];
       if (cfg.autoPlay)
       {
+         uint32_t slowest = 0;
+         for (const auto &cl : clients)
+            slowest = std::max(slowest, cl.completeTick ? cl.completeTick - cl.firstTick : UINT32_MAX);
+         printf("freshness initial_sync_max_ms=%.1f\n", slowest == UINT32_MAX ? -1 : slowest * 1000. / FW_TICK_RATE);
          freshness[1].report("near");
          freshness[0].report("far");
       }
@@ -589,6 +622,9 @@ struct Session
                    hostTime.p(.5), hostTime.p(.95), hostTime.p(.99), over);
       }
       bool ok = allJoined && confirmations.count > 0;
+      if (server && cfg.motionReport)
+         ok &= motionReport.frames > 0 &&
+               (motionReport.errors[1][0].positions.count || motionReport.errors[1][1].positions.count);
       for (auto &cl : clients)
       {
          printf("%s snapshots=%d gaps=%d props=%d drops=%u\n", names[cl.id], cl.snapshots, cl.gaps,

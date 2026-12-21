@@ -1,9 +1,11 @@
 #pragma once
+#include "bridge.h"
 #include "world.h"
 #include <iterator>
 
 namespace relay
 {
+constexpr float NEARBY_RADIUS = 6.f;
 constexpr unsigned snapshotTicks = 2, holdTicks = FW_TICKS_MS(200);
 
 struct LocalMotion
@@ -153,7 +155,7 @@ struct RemoteMotion
       }
       return 0;
    }
-   Props sampleProps(double at) const
+   Props sampleProps(double at, const fw_net_t *net = nullptr) const
    {
       unsigned i = head;
       for (unsigned n = 1; n < count; ++n)
@@ -166,6 +168,20 @@ struct RemoteMotion
          float u = float(clamp((at - from.tick) / (to.tick - from.tick), 0., 1.));
          // Change occupants at the drop, never sweep a recycled ball across the room.
          Props result = at >= to.props.lastDrop ? to.props : from.props;
+         if (net)
+         {
+            for (int j = 0; j < result.count(); ++j)
+            {
+               RelayProp p;
+               // A recycled slot may already have a newer occupant in the
+               // client mirror. Keep the old one until the displayed drop.
+               if (!result.present(j) || !relay_sample_prop(net, j, at, &p) || p.generation != result.generation(j))
+                  continue;
+               const float *v = p.position, *q = p.rotation;
+               result.poses[j] = {{v[0], v[1], v[2]}, {q[0], q[1], q[2], q[3]}};
+            }
+            return result;
+         }
          int common = std::min(from.props.count(), to.props.count());
          for (int j = 0; j < common; ++j)
          {
