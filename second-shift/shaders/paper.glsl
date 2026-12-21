@@ -2,11 +2,14 @@
 // camera only changes their weights. Scaling the coordinates by depth
 // directly would make the pigment slide across the surface.
 float paperNoise(vec2 paper, float footprint) {
-    float level=log2(clamp(1.34*footprint,1./1024.,1.));
-    vec2 p=paper*exp2(-floor(level));
+    // Half-octave spacing keeps the finer grain close to one pixel as
+    // surfaces recede, without blending in a grid twice as coarse.
+    const float grainPixels=.92;
+    float level=2.*log2(clamp(grainPixels*footprint,1./2048.,1.));
+    vec2 frequency=exp2(-.5*(floor(level)+vec2(0.,1.)));
     float t=smoothstep(0.,1.,fract(level));
     vec2 weights=normalize(vec2(1.-t,t));
-    float tooth=dot(weights,vec2(wash(p),wash(.5*p))-.5);
+    float tooth=dot(weights,vec2(wash(paper*frequency.x),wash(paper*frequency.y))-.5);
     // Occasional unprinted flecks share the surface coordinates too.
     return tooth+.36*smoothstep(.29,.52,tooth)-.012;
 }
