@@ -13,6 +13,17 @@ typedef enum
    THROWABLE,
    SLOTS
 } Slot;
+typedef enum
+{
+   NONE,
+   BOX,
+   CYLINDER,
+   BREAK,
+   TUBE,
+   POUCH
+} Feed;
+Feed weapon_feed(Slot slot, const wk_pose_t *p, const char *action, const wk_node_t **magazine);
+
 enum
 {
    GRIP,
@@ -58,6 +69,7 @@ typedef struct
    RelayUpgrade core;
    uint64_t ready, reload, draw, impact;
    unsigned reload_ticks;
+   Feed feed;
    Handling motion;
    Slot stowed;
    float stowed_reload;

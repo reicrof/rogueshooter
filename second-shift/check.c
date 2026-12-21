@@ -786,7 +786,7 @@ static void flight_check(fw_game_t *g, fw_frame_info_t info)
       const FragmentBurst *burst = &s->habitat->effects[b - pack];
       CHECK(b->struck == r->time.game_ticks && b->released && burst->active && burst->id.value);
       CHECK(burst->visual.tick == GIB_HZ / FW_TICK_RATE);
-      CHECK(!s->shift.relay.audio || s->impact_sound);
+      CHECK(!s->shift.relay.audio || s->sounds.clips[FX_BURST][0]);
       unsigned blood = 0;
       for (unsigned j = GIB_COUNT; j < burst->visual.count; j++)
       {
@@ -1299,7 +1299,12 @@ static void bench(fw_game_t *g, fw_frame_info_t info)
    RelayRun *r = &s->shift.relay.encounter->run;
    unsigned frame = test->frame++, slot = frame / 154, t = frame % 154;
    if (!frame)
+   {
       configurations(g);
+      CHECK(s->sounds.mixer);
+      for (unsigned i = 0; i < FX_COUNT; i++)
+         CHECK(s->sounds.clips[i][0]);
+   }
    if (t == 0)
       press(SDL_SCANCODE_1 + slot);
    if (t == 16)
@@ -1314,7 +1319,12 @@ static void bench(fw_game_t *g, fw_frame_info_t info)
       SDL_PushEvent(&e);
    }
    if (t == 21)
+   {
       CHECK(r->shots == slot + 1);
+      wk_result_t v;
+      CHECK(wk_resolve(&k->weapons[slot].gun, &v));
+      CHECK(s->sounds.next[shot_cue(slot, &v)] > 0);
+   }
    if (t == 52)
       press(SDL_SCANCODE_R);
    if (t == 60 && slot != MELEE)
@@ -1337,7 +1347,11 @@ static void bench(fw_game_t *g, fw_frame_info_t info)
    }
    if (test->frame == 154 * SLOTS)
    {
-      puts("PASS  All weapon keys, trigger, ammunition, reload and retargeting");
+      CHECK(
+          s->sounds.next[FX_SEAT] && s->sounds.next[FX_BOLT] && s->sounds.next[FX_SHELLS] &&
+          s->sounds.next[FX_CYLINDER]);
+      CHECK(s->sounds.next[FX_BLAST] && s->sounds.next[FX_SWING]);
+      puts("PASS  All weapon keys, trigger, ammunition, reload, retargeting and sound cues");
       fw_game_exit(g, 0);
    }
 }

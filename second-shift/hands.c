@@ -189,15 +189,6 @@ typedef struct
    fw_vec3_t origin;
    float size;
 } Carry;
-typedef enum
-{
-   NONE,
-   BOX,
-   CYLINDER,
-   BREAK,
-   TUBE,
-   POUCH
-} Feed;
 
 static fw_vec3_t locate(const Carry *c, fw_vec3_t p)
 {
@@ -311,6 +302,23 @@ static const wk_node_t *visible(const wk_pose_t *p, const char *name)
    const wk_node_t *n = wk_socket(p, name);
    return n && n->visibility > .42f ? n : NULL;
 }
+Feed weapon_feed(Slot slot, const wk_pose_t *p, const char *action, const wk_node_t **magazine)
+{
+   const wk_node_t *mag = visible(p, "magazine");
+   if (!mag)
+      mag = visible(p, "boxmag");
+   if (!mag)
+      mag = visible(p, "drum");
+   if (magazine)
+      *magazine = mag;
+   return slot == MELEE                   ? NONE
+          : slot == THROWABLE             ? POUCH
+          : !strcmp(action, "break_open") ? BREAK
+          : mag                           ? BOX
+          : visible(p, "cylinder")        ? CYLINDER
+                                          : TUBE;
+}
+
 // Offset only the presented joints. The kit still supplies all upgrade morphs.
 static fw_vec3_t cycle_parts(wk_pose_t *p, const char *action, float stroke, float age, float t, Feed feed, float r)
 {
@@ -575,17 +583,8 @@ void arsenal_overlay(fw_game_t *g, const fw_view_t *v, fw_frame_overlay_t *out)
    if (!wk_sample(&w, tick, alpha, &p) || !wk_resolve(&w, &result))
       return;
    const char *action = wk_action(&result);
-   const wk_node_t *mag = visible(&p, "magazine");
-   if (!mag)
-      mag = visible(&p, "boxmag");
-   if (!mag)
-      mag = visible(&p, "drum");
-   Feed feed = slot == MELEE                   ? NONE
-               : slot == THROWABLE             ? POUCH
-               : !strcmp(action, "break_open") ? BREAK
-               : mag                           ? BOX
-               : visible(&p, "cylinder")       ? CYLINDER
-                                               : TUBE;
+   const wk_node_t *mag = NULL;
+   Feed feed = weapon_feed(slot, &p, action, &mag);
    float stroke = ease(.19f, .452f, t) - ease(.527f, .792f, t);
    fw_vec3_t carrier = cycle_parts(&p, action, stroke, age, t, feed, r);
    Carry c = carry(k, v, tick, alpha, slot, action, t, r, feed, lower);

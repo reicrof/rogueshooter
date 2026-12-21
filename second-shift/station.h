@@ -1,5 +1,6 @@
 #pragma once
 #include "arsenal.h"
+#include "sound.h"
 #include "fragments.h"
 #include "game/backdrop.h"
 
@@ -166,7 +167,7 @@ typedef struct
    Habitat *habitat;
    Arsenal arsenal;
    bool show_colliders, pacified;
-   const fw_audio_clip_t *impact_sound;
+   SoundBank sounds;
    GibRig rigs[MINION_TYPES];
    const fw_animated_model_t *model[BURRLINGS];
    const fw_animation_clip_t *motion[BURRLINGS][BEHAVIORS];

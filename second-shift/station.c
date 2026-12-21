@@ -168,12 +168,8 @@ static bool start(fw_game_t *g)
    s->shift.custom = true;
    if (!shift_module().init(g) || !arsenal_init(g) || !backdrop_init(&s->menu.backdrop, g->renderer))
       return false;
-   if (s->shift.relay.audio)
-   {
-      s->impact_sound = fw_audio_load_wav(s->shift.relay.audio, "assets/audio/ragwing-burst.wav");
-      if (!s->impact_sound)
-         fw_log(FW_LOG_WARNING, "station", "Burst audio unavailable: %s", fw_audio_error());
-   }
+   if (!sound_init(&s->sounds, s->shift.relay.audio))
+      fw_log(FW_LOG_WARNING, "station", "Sound bank unavailable: %s", fw_audio_error());
    for (unsigned i = 0; i < MINION_TYPES; i++)
    {
       char path[96];
@@ -308,6 +304,7 @@ static void update(fw_game_t *g, bool paused)
    Station *s = g->state;
    Relay *relay = &s->shift.relay;
    RelayRun *r = &relay->encounter->run;
+   int health = r->health;
    if (!paused)
    {
       unsigned shots = r->shots;
@@ -333,16 +330,18 @@ static void update(fw_game_t *g, bool paused)
       burst(s, i);
       // One voice for simultaneous kills. Fade beyond eight metres.
       fw_vec3_t offset = fw_sub(b->feet, fw_game_play_view(g, 1).camera.eye);
-      gain = fmaxf(gain, .72f * 8 / fmaxf(8, sqrtf(fw_dot(offset, offset))));
+      gain = fmaxf(gain, .52f * 8 / fmaxf(8, sqrtf(fw_dot(offset, offset))));
    }
-   if (gain > 0 && s->impact_sound)
-      fw_audio_play(relay->audio, 0, s->impact_sound, gain, false);
+   if (gain > 0)
+      sound_play(&s->sounds, FX_BURST, gain);
 
    _Static_assert(GIB_HZ % FW_TICK_RATE == 0, "whole physics substeps required");
    for (unsigned i = 0; i < GIB_HZ / FW_TICK_RATE; i++)
       fragments_step(h->physics, fw_physics_gravity(relay->encounter->world), h->effects, ROOSTS);
 
    pursuit_step(g);
+   if (r->health < health)
+      sound_play(&s->sounds, FX_HURT, .57f);
 }
 
 // The pounce clip includes its own vertical arc. Remove that displacement

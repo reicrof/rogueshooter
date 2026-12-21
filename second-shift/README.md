@@ -98,6 +98,12 @@ Run `make -C second-shift shed` to rebuild just the test map. The keyboard regre
 2. **Turbine Hall** — The center ramp descends between the turbines. The two outer galleries give you a higher line of sight. Clear three Inspectors to open the far shutter.
 3. **Freight Quay** — Use the shipping containers for cover. Clear the final three Inspectors, then step onto the teal pad beside the generator under the far railway.
 
+### Sound
+
+The game picks a report from the active weapon form and cycles through three takes. Reloads follow the same feed and hand positions as the visible weapon. The latch, extraction, seating and closing cues trigger individually, so pausing or switching weapon interrupts the sequence. The shed plates ring, creature hits sound wet, and shots into empty sky have no impact sound.
+
+Run `make -C second-shift sounds` to regenerate the 48 original mono 48 kHz WAVs with Python's standard library and write a short listening reel to `examples/yard-sounds.wav`. The game loads the baked files without running Python.
+
 ### Ragwings
 
 One Ragwing stalks Platform 12 and two more guard Freight Quay. Watch for the wings to lock and the jaw to open. The Ragwing lunges along a fixed line after a 26-tick warning. Sidestep as it dives or hit its body during the windup. A bite costs 14 suit points. Ragwings in the same room take turns attacking and share the pack’s damage cooldown. They do not count towards the gate objectives.

@@ -101,6 +101,11 @@ static void reload(Loadout *k, uint64_t tick)
    Weapon *w = &k->weapons[k->slot];
    if (k->reload_ticks || k->impact || w->ammo >= weapon_capacity(&w->gun))
       return;
+   wk_pose_t pose;
+   wk_result_t result;
+   if (!wk_sample(&w->gun, tick, 1, &pose) || !wk_resolve(&w->gun, &result))
+      return;
+   k->feed = weapon_feed(k->slot, &pose, wk_action(&result), NULL);
    k->reload = tick;
    k->reload_ticks = (unsigned[]){71, 82, 76, 78, 61, 82, 0, 49}[k->slot];
    k->ready = tick + k->reload_ticks;
@@ -172,8 +177,6 @@ static bool hit(Station *s, fw_entity_id_t id, int damage, fw_vec3_t direction, 
 static void confirm(Relay *relay)
 {
    relay->encounter->run.hits++;
-   if (relay->confirm)
-      fw_audio_play(relay->audio, 0, relay->confirm, .35f, false);
 }
 
 static void step_charge(Station *s, uint64_t tick)
@@ -225,6 +228,8 @@ static void step_charge(Station *s, uint64_t tick)
    }
    if (age % 6)
       return;
+   fw_vec3_t offset = fw_sub(c->position, c->launch.camera.eye);
+   sound_play(&s->sounds, FX_BLAST, (age ? .37f : .66f) * 8 / fmaxf(8, sqrtf(fw_dot(offset, offset))));
    bool struck = false;
    for (unsigned i = 0; i < ROOSTS + e->level.warden_count; i++)
    {
@@ -258,6 +263,7 @@ static void step_charge(Station *s, uint64_t tick)
    if (struck && !c->hit)
    {
       c->hit = true;
+      sound_play(&s->sounds, FX_FLESH, .31f);
       confirm(&s->shift.relay);
    }
 }
@@ -280,10 +286,14 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
       fw_vec3_t d = fw_sub(p, fw_entity_position(g->entities, s->shift.relay.encounter->run.player));
       if (hypotf(d.x, d.z) > stat(v, "reach", .64f) + .53f || fabsf(d.y) > 1.55f)
          return false;
-      return hit(s, center, 1 + (int)((power + stat(v, "poise", 0)) / 24), view.forward, tick);
+      bool contact = hit(s, center, 1 + (int)((power + stat(v, "poise", 0)) / 24), view.forward, tick);
+      if (contact)
+         sound_play(&s->sounds, FX_FLESH, .59f);
+      return contact;
    }
    unsigned pellets = stat(v, "pellets", strstr(wk_form(v), "shotgun") || !strcmp(wk_form(v), "double_barrel") ? 6 : 1);
    bool struck = false;
+   bool target_plate = false;
    for (unsigned i = 0; i < pellets; i++)
    {
       fw_entity_id_t target = center;
@@ -304,10 +314,21 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
          fw_alloc_tmp_end(&temp);
       }
       if (!target.value)
-         struck |= workshop_score(g, view.camera.eye, dir);
+         target_plate |= workshop_score(g, view.camera.eye, dir);
       struck |= hit(s, target, pellets > 1 ? 1 : 1 + (int)(power / 42), dir, tick);
    }
-   return struck;
+   // One impact for the whole volley. A miss into open sky makes no ricochet.
+   if (struck)
+      sound_play(&s->sounds, FX_FLESH, .31f);
+   else if (target_plate)
+      sound_play(&s->sounds, FX_STEEL, .41f);
+   else
+   {
+      fw_ray_hit_t wall = fw_physics_ray_fixed(s->shift.relay.encounter->world, view.camera.eye, view.forward, 45);
+      if (wall.body)
+         sound_play(&s->sounds, FX_STONE, .29f * 6 / fmaxf(6, wall.distance));
+   }
+   return struck || target_plate;
 }
 
 void arsenal_tick(fw_game_t *g)
@@ -334,6 +355,7 @@ void arsenal_tick(fw_game_t *g)
       w->ammo = weapon_capacity(&w->gun);
       k->reload_ticks = 0;
    }
+   mechanism_tick(&s->sounds, k, tick);
    step_charge(s, tick);
    if (k->impact && tick >= k->impact)
    {
@@ -386,8 +408,8 @@ void arsenal_tick(fw_game_t *g)
    s->shift.quiet_use = k->slot >= MELEE;
    r->last_shot = tick;
    ++r->shots;
-   if (relay->pulse)
-      fw_audio_play(relay->audio, 0, relay->pulse, k->slot >= MELEE ? .16f : .48f, false);
+   Cue report = shot_cue(k->slot, &v);
+   sound_play(&s->sounds, report, k->slot >= MELEE ? .42f : report == FX_AUTO ? .43f : .53f);
    if (k->slot >= MELEE)
       k->impact = tick + w->gun.action_ticks * 2 / 5;
    else
