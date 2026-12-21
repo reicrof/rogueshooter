@@ -11,9 +11,9 @@ static const fw_property_t actor_fields[] = {
     FW_PROPERTY(RelayActor, x), FW_PROPERTY(RelayActor, z), FW_PROPERTY(RelayActor, yaw),
     FW_PROPERTY(RelayActor, pitch), FW_PROPERTY(RelayActor, shot), FW_PROPERTY(RelayActor, hit),
     FW_PROPERTY(RelayActor, hurt), FW_PROPERTY(RelayActor, shot_seq), FW_PROPERTY(RelayActor, kills),
-    FW_PROPERTY_RESET(RelayActor, deaths), FW_PROPERTY(RelayActor, health), FW_PROPERTY(RelayActor, dead),
+    FW_PROPERTY(RelayActor, deaths), FW_PROPERTY(RelayActor, health), FW_PROPERTY(RelayActor, dead),
     FW_PROPERTY(RelayActor, shield), FW_PROPERTY(RelayActor, attacker), FW_PROPERTY(RelayActor, victim),
-    FW_PROPERTY(RelayActor, active)};
+    FW_PROPERTY(RelayActor, active), FW_PROPERTY_RESET(RelayActor, life)};
 static const fw_property_t prop_fields[] = {
     {.offset = offsetof(RelayProp, position), .type = FW_PROP_POSITION},
     {.offset = offsetof(RelayProp, rotation), .type = FW_PROP_ROTATION},

@@ -73,7 +73,7 @@ static void display(const Config &cfg, Session &session, Screen &screen)
          input.yaw = me.yaw;
          input.pitch = me.pitch;
       }
-      if (me.health && ((cfg.autoPlay && me.shot != previous.shot) ||
+      if (session.clients[0].ready && me.health && ((cfg.autoPlay && me.shot != previous.shot) ||
                         (!cfg.autoPlay && input.fire && now - lastShot >= .15)))
       {
          lastShot = now;

@@ -31,7 +31,7 @@ def stage(ssh, profile=False):
     with tarfile.open(fileobj=files, mode="w:gz") as archive:
         for file in ("world.h", "props.h", "props.cpp", "precision.h", "session.h", "motion.h", "motion_report.h", "render.h", "media.h",
                      "bridge.h", "bridge.c", "lz4_report.h", "lz4_report.c",
-                     "main.cpp", "precision.cpp", "unit.cpp", "stress.cpp", "render_stress.cpp", "Makefile"):
+                     "main.cpp", "precision.cpp", "unit.cpp", "server_tests.cpp", "stress.cpp", "render_stress.cpp", "Makefile"):
             archive.add(HERE / file, arcname=file)
         for file in ("Makefile", "network.mk"):
             archive.add(engine / file, arcname="Fieldwork/" + file)

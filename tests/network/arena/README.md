@@ -58,6 +58,14 @@ limits. A gold X marks a confirmed hit. After a kill, respawn takes 2.5 seconds.
 This is a continuous free-for-all. Unfocused and undeployed players stay out
 of combat while their bot clients keep running.
 
+A network interruption leaves your deployed player in the match. Movement
+and firing stop on disconnect. The local view waits for a new authoritative
+state after reconnect. During a silent stall the client stops predicting
+after half a second. The server keeps the player's health, score and
+respawn timer until the seat expires or the player leaves. A new occupant
+starts with a fresh identity and score. Each rifle shot uses a fresh input
+with its own aim and view tick, even when a release arrives in the same batch.
+
 ## Move the cargo
 
 The arena starts with 12 orange crates and 12 blue balls. Shoot the floating
@@ -137,6 +145,21 @@ error in movement over one tick, including corrections when data arrives.
 `motion_cost` times sampling alone. Run without the report for CPU tests.
 
 ## Scale tests
+
+Run `make -C tests/network/arena test-reconnect` for a 16-second local
+match. The proxy drops traffic in both directions for eight clients
+for six seconds. Each returning client must get a fresh acknowledged
+state. This complements the scripted loss, seat reuse and rifle tests
+in `make -C tests/network/arena test`.
+
+On Linux, compare two prebuilt releases from the repository root with
+`python3 tests/network/arena/compare.py old/relay new/relay --repeat 2`.
+The driver alternates binary order, logs both sides, and writes
+`summary.csv`. Use `--cases 512 delay100` for a shorter run. Proxy rates
+count bytes entering the proxy per delayed peer. QUIC rates include all
+16 clients. Publication measures the full server pass. Decode and read
+measure the engine update and Relay extraction per client on successful
+snapshot reads. Timers run in automated matches only.
 
 See the [16-client measurements](BENCHMARK.md) for the original UDP
 baseline, the two Fieldwork modes and the per-packet LZ4 comparison.

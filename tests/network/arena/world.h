@@ -68,6 +68,7 @@ struct Actor
    uint16_t kills = 0, deaths = 0;
    uint8_t health = 0, dead = 0, shield = 0, attacker = 255, victim = 255;
    bool active = false;
+   uint32_t life = 0;
 };
 using Roster = std::array<Actor, N>;
 struct Frame
@@ -229,6 +230,7 @@ struct World
    fw_game_time_t clock{};
    Frame now{}, history[HISTORY]{};
    uint32_t respawns[N]{}, shots[N]{}, hits[N]{};
+   uint32_t lives[N]{}; // Survives seat reuse, independently of the scoreboard.
    PropPhysics physics;
    World()
    {
@@ -300,6 +302,20 @@ struct World
       ++props.spawns;
       props.lastDrop = now.tick;
    }
+   void retire(int id)
+   {
+      now.a[id] = {};
+      for (auto &frame : history)
+         frame.a[id] = {};
+      for (auto &a : now.a)
+      {
+         if (a.attacker == id)
+            a.attacker = 255;
+         if (a.victim == id)
+            a.victim = 255;
+      }
+      respawns[id] = shots[id] = hits[id] = 0;
+   }
    void spawn(int id, bool first)
    {
       auto &a = now.a[id];
@@ -321,6 +337,7 @@ struct World
          }
          respawns[id]++;
       }
+      a.life = ++lives[id];
       a.pos = p;
       a.health = 100;
       a.dead = 0;
@@ -346,7 +363,7 @@ struct World
       for (int j = 0; j < N; j++)
       {
          const Actor &b = view.a[j], &live = now.a[j];
-         if (j == id || !live.health || live.shield || !b.health || b.deaths != live.deaths)
+         if (j == id || !live.health || live.shield || !b.health || b.life != live.life)
             continue;
          V delta = b.pos - a.pos;
          float dist = delta.dot(d), side = fabsf(delta.dot(right(d)));
@@ -387,7 +404,8 @@ struct World
          a.kills++;
       }
    }
-   void step(const Input (&commands)[N])
+   void step(const Input (&commands)[N]) { step(commands, commands); }
+   void step(const Input (&commands)[N], const Input (&triggers)[N])
    {
       fw_game_time_step(&clock, false);
       now.tick = (uint32_t)clock.game_ticks;
@@ -396,15 +414,15 @@ struct World
       {
          auto &a = now.a[i];
          auto &c = commands[i];
-         if (a.dead && !--a.dead && c.active)
-            spawn(i, false);
+         if (a.dead)
+            --a.dead;
          if (!c.active)
          {
             a.active = false;
             a.health = 0;
             continue;
          }
-         if (!a.active && !a.dead)
+         if (!a.health && !a.dead)
             spawn(i, a.deaths == 0);
          a.active = true;
          if (!a.health)
@@ -421,8 +439,8 @@ struct World
       {
          int i = (k + now.tick) % N;
          auto &a = now.a[i];
-         if (a.health && commands[i].fire && now.tick - a.shot >= (i < 2 ? 9u : 24u))
-            shoot(i, commands[i]);
+         if (a.health && triggers[i].fire && now.tick - a.shot >= (i < 2 ? 9u : 24u))
+            shoot(i, triggers[i]);
       }
       physics.step(now.props, now.a, movement);
       history[now.tick % HISTORY] = now;

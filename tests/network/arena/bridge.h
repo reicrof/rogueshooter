@@ -14,6 +14,7 @@ typedef struct RelayActor
    uint16_t kills, deaths;
    uint8_t health, dead, shield, attacker, victim;
    bool active;
+   uint32_t life;
 } RelayActor;
 
 typedef struct RelayProp

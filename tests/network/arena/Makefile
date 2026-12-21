@@ -21,15 +21,18 @@ else
 endif
 SSL_LIBS := $(shell PKG_CONFIG_PATH="$(PKG_CONFIG_PATH)" pkg-config --libs openssl)
 
-.PHONY: all test test-network benchmarks fieldwork engine-path
+.PHONY: all test test-network test-reconnect benchmarks fieldwork engine-path
 all: $(OUT)/relay $(OUT)/precision
-test: $(OUT)/unit
+test: $(OUT)/unit $(OUT)/server_tests
 	$(OUT)/unit
+	$(OUT)/server_tests
 test-network:
 	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24120 --seconds 5 --props 24 256 --lz4-report --motion-report
 	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24121 --seconds 5 --props 256 --raw-poses
 	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24131 --seconds 5 --props 256 --round-robin
 	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24132 --seconds 5 --props 256 --fixed-radius --no-prediction
+test-reconnect: $(OUT)/relay
+	python3 compare.py $(OUT)/relay --cases outage --port 24134
 benchmarks: $(OUT)/stress $(OUT)/render_stress
 engine-path:
 	@echo "$(abspath $(ENGINE))"
@@ -53,8 +56,9 @@ $(OUT)/relay $(OUT)/unit $(OUT)/render_stress: LDLIBS += $(SSL_LIBS)
 $(OUT)/relay $(OUT)/render_stress: LDLIBS += $(MEDIA_LIBS)
 $(OUT)/relay: $(OUT)/main.o $(GAME)
 $(OUT)/unit: $(OUT)/unit.o $(GAME)
+$(OUT)/server_tests: $(OUT)/server_tests.o $(OUT)/props.o $(CORE)
 $(OUT)/precision: $(OUT)/precision.o $(CORE)
 $(OUT)/stress: $(OUT)/stress.o $(OUT)/props.o $(CORE)
 $(OUT)/render_stress: $(OUT)/render_stress.o $(GAME)
-$(OUT)/relay $(OUT)/unit $(OUT)/precision $(OUT)/stress $(OUT)/render_stress:
+$(OUT)/relay $(OUT)/unit $(OUT)/server_tests $(OUT)/precision $(OUT)/stress $(OUT)/render_stress:
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

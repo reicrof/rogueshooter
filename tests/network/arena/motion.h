@@ -63,7 +63,8 @@ struct LocalMotion
                   const Input (&pending)[256], double now)
    {
       V next = actor.pos;
-      bool reset = !old.health || !actor.health || old.deaths != actor.deaths || seq - ack >= 128;
+      bool reset = !old.health || !actor.health || old.life != actor.life || old.deaths != actor.deaths ||
+                   seq - ack >= 128;
       if (reset)
          *this = {};
       if (actor.health && seq - ack < 128)
@@ -136,9 +137,9 @@ struct RemoteMotion
          const Actor &a = from.a[id], &b = to.a[id];
          V d = b.pos - a.pos;
          // Do not reach through a respawn or teleport to an earlier pose.
-         if (!b.health || b.deaths != actor.deaths)
+         if (!b.health || b.life != actor.life || b.deaths != actor.deaths)
             return 0;
-         if (!a.health || a.deaths != actor.deaths || d.len() >= 1)
+         if (!a.health || a.life != actor.life || a.deaths != actor.deaths || d.len() >= 1)
          {
             actor.pos = b.pos;
             actor.yaw = b.yaw;

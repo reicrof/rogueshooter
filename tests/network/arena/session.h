@@ -59,6 +59,10 @@ struct Samples
       std::nth_element(buf.begin(), buf.begin() + index, buf.end());
       return buf[index];
    }
+   void report(const char *name) const
+   {
+      printf("%s_ms count=%zu p50=%.4f p95=%.4f p99=%.4f\n", name, count, p(.5f), p(.95f), p(.99f));
+   }
 };
 static_assert(N == FW_NET_PLAYERS);
 using Connection = std::unique_ptr<fw_net_t, decltype(&fw_net_disconnect)>;
@@ -68,7 +72,7 @@ inline Connection connect(const Config &cfg, bool listen, Lz4Report *report = nu
    fw_net_config_t net{};
    // The launcher provisions a self-signed certificate per test.
    // The protocol number separates sessions. It isn't a credential.
-   net.protocol = uint32_t(cfg.key ^ (cfg.key >> 32) ^ 0x524c5901) | 1;
+   net.protocol = uint32_t(cfg.key ^ (cfg.key >> 32) ^ 0x524c5903) | 1;
    net.endpoint = {(cfg.host ? cfg.local : cfg.other).c_str(), cfg.port, nullptr};
    net.cert = net.roots = cfg.cert.c_str();
    net.key = cfg.privateKey.c_str();
@@ -123,18 +127,20 @@ inline bool readInput(fw_net_message_t &msg, int &id, Input &c)
 
 struct Server
 {
+   Samples publishTime;
+   bool timing;
    Lz4Report compression{};
    Connection net;
    std::unique_ptr<RelayRegistry, decltype(&relay_destroy)> registry;
    World world;
    std::vector<RelayProp> props;
    fw_peer_t peers[N]{};
-   Input commands[N]{};
+   Input commands[N]{}, triggers[N]{};
    uint32_t lastSeen[N]{}, packets[N]{};
-   bool tap[N]{}, connected[N]{};
+   bool connected[N]{};
    int online = 0;
    explicit Server(const Config &cfg)
-       : net(connect(cfg, true, cfg.lz4 ? &compression : nullptr)),
+       : timing(cfg.autoPlay), net(connect(cfg, true, cfg.lz4 ? &compression : nullptr)),
          registry(relay_create(cfg.limit()), relay_destroy), props(cfg.limit())
    {
       if (!registry)
@@ -147,28 +153,51 @@ struct Server
       fw_net_message_t msg;
       while (fw_net_poll(net.get(), &msg))
       {
+         if (!msg.peer)
+            continue;
          auto seat = std::find(std::begin(peers), std::end(peers), msg.peer);
          if (msg.kind == FW_NET_INPUT)
          {
             Input c;
             int i;
-            if (!readInput(msg, i, c) || (peers[i] && peers[i] != msg.peer) ||
-                (seat != std::end(peers) && seat != peers + i))
+            if (!readInput(msg, i, c) || (peers[i] && (peers[i] != msg.peer || !connected[i])) ||
+                (seat != std::end(peers) && seat != peers + i) || c.seq <= commands[i].seq)
                continue;
             peers[i] = msg.peer;
             connected[i] = true;
             lastSeen[i] = world.now.tick;
             packets[i]++;
-            tap[i] |= c.fire && !commands[i].fire;
+            // The rifle can fire at most once per step. Preserve the first
+            // request's aim and view even if movement or a release follows.
+            if (!c.active)
+               triggers[i] = {};
+            else if (c.fire && !triggers[i].fire)
+               triggers[i] = c;
+            c.fire = false;
             commands[i] = c;
          }
-         else if (seat != std::end(peers) && (msg.kind == FW_NET_LOST || msg.kind == FW_NET_LEFT))
+         else if (seat != std::end(peers))
          {
             int i = int(seat - peers);
-            connected[i] = tap[i] = false;
-            commands[i] = {};
-            if (msg.kind == FW_NET_LEFT)
+            if (msg.kind == FW_NET_LOST)
+            {
+               // Reserve the same body, including its respawn timer. Only
+               // controls stop. Keep the sequence floor across a reconnect.
+               connected[i] = false;
+               triggers[i] = {};
+               const auto &a = world.now.a[i];
+               commands[i] = {commands[i].seq, 0, a.yaw, a.pitch, 0, 0, false, a.active};
+            }
+            else if (msg.kind == FW_NET_RESUMED)
+               connected[i] = true;
+            else if (msg.kind == FW_NET_LEFT)
+            {
+               connected[i] = false;
                peers[i] = 0;
+               commands[i] = triggers[i] = {};
+               lastSeen[i] = packets[i] = 0;
+               world.retire(i);
+            }
          }
       }
    }
@@ -181,7 +210,7 @@ struct Server
       {
          const auto &a = s.a[i];
          actors[i] = {a.pos.x, a.pos.z, a.yaw, a.pitch, a.shot, a.hit, a.hurt, a.shotSeq, a.kills,
-                      a.deaths, a.health, a.dead, a.shield, a.attacker, a.victim, a.active};
+                      a.deaths, a.health, a.dead, a.shield, a.attacker, a.victim, a.active, a.life};
          if (!connected[i])
             continue;
          if (i < 2)
@@ -205,15 +234,13 @@ struct Server
       {
          online += connected[i];
          batch[i] = commands[i];
-         batch[i].fire |= tap[i];
-         tap[i] = false;
          if (world.now.tick - lastSeen[i] > holdTicks)
-         {
-            batch[i].fire = false;
             batch[i].f = batch[i].r = 0;
-         }
       }
-      world.step(batch);
+      world.step(batch, triggers);
+      // Automatic fire requires a new pressed command each eligible tick.
+      // Consume requests even when the player is dead or on cooldown.
+      std::fill(std::begin(triggers), std::end(triggers), Input{});
       const auto &s = world.now;
       for (int i = 0; i < 2; ++i)
       {
@@ -226,7 +253,12 @@ struct Server
          }
       }
       if (!(s.tick % snapshotTicks))
+      {
+         double start = timing ? seconds() : 0;
          publish();
+         if (timing && s.tick > FW_TICK_RATE && online == N)
+            publishTime.add(seconds() - start);
+      }
    }
    void report()
    {
@@ -284,6 +316,31 @@ struct Client
    std::vector<uint64_t> ticks;
    uint64_t updates = 0, possible = 0;
    double lastSample = 0, propSeconds = 0;
+   bool online = false, ready = false;
+   bool rejoined = false;
+   uint32_t resumeAfter = 0;
+   double lastStateTime = 0;
+
+   // Keep the last image frozen until the server acknowledges input from
+   // this connection. The session sequence continues across reconnects.
+   void waitForState(bool connected, uint32_t seq)
+   {
+      online = connected;
+      ready = false;
+      resumeAfter = seq;
+      lastSample = 0;
+      std::fill(ticks.begin(), ticks.end(), 0);
+   }
+   Input neutral(uint32_t seq, bool deploy) const
+   {
+      const auto &me = state.a[id];
+      Input c{};
+      c.seq = seq;
+      c.active = state.tick ? me.active : deploy;
+      c.yaw = me.yaw;
+      c.pitch = me.pitch;
+      return c;
+   }
    void init(int lane, const Config &cfg)
    {
       id = lane;
@@ -302,7 +359,7 @@ struct Client
       RelayActor a;
       uint64_t processed;
       uint64_t tick = relay_actor(net.get(), id, &a, &processed);
-      if (tick <= state.tick || !processed)
+      if (tick <= state.tick || processed <= resumeAfter)
          return false;
       if (!relay_info(net.get(), &info))
          return false;
@@ -319,7 +376,7 @@ struct Client
             continue;
          }
          s.a[i] = {{a.x, a.z}, a.yaw, a.pitch, a.shot, a.hit, a.hurt, a.shot_seq,
-                   a.kills, a.deaths, a.health, a.dead, a.shield, a.attacker, a.victim, a.active};
+                   a.kills, a.deaths, a.health, a.dead, a.shield, a.attacker, a.victim, a.active, a.life};
       }
       auto &p = s.props;
       p.spawns = info.spawns;
@@ -377,7 +434,7 @@ struct Session
    View view{};
    Input controls{};
    bool held = false, running = true, allJoined = false;
-   Samples pings, confirmations, hitTimes, hostTime;
+   Samples pings, confirmations, hitTimes, hostTime, decodeTime, readTime;
    Freshness freshness[2];
    MotionReport motionReport;
    uint32_t seq = 0, confirmed = 0;
@@ -393,34 +450,72 @@ struct Session
          server = std::make_unique<Server>(cfg);
       for (int i = 0; i < N / 2; i++)
          clients[i].init(2 * i + cfg.lane, cfg);
-      if (cfg.predict)
-         view.propView = clients[0].net.get();
    }
    void confirm(uint32_t ack)
    {
-      if (!ack || ack <= confirmed || seq - ack >= 256)
+      if (!ack || ack <= confirmed || seq - ack >= 256 || !sent[ack % 256])
          return;
       confirmed = ack;
       double elapsed = seconds() - sent[ack % 256];
       confirmations.add(elapsed);
       view.confirmation = float(elapsed * 1000);
    }
+   void waitForState(Client &cl, bool connected)
+   {
+      cl.waitForState(connected, seq);
+      if (cl.id >= 2)
+         return;
+      held = controls.fire = false;
+      confirmed = seq;
+      std::fill(std::begin(pending), std::end(pending), Input{});
+      std::fill(std::begin(sent), std::end(sent), 0.);
+      V eye = view.local.eye(seconds());
+      view.local = {};
+      view.local.prediction = eye;
+      view.propView = nullptr;
+   }
    void receive(Client &cl)
    {
+      double start = cfg.autoPlay ? seconds() : 0;
       fw_net_update(cl.net.get());
+      double decoded = cfg.autoPlay ? seconds() - start : 0;
       fw_net_message_t m;
       while (fw_net_poll(cl.net.get(), &m))
-         if (m.kind == FW_NET_EVENT && cl.id < 2 && m.size == 4)
+      {
+         if (m.kind == FW_NET_LOST || m.kind == FW_NET_LEFT)
+            waitForState(cl, false);
+         else if (m.kind == FW_NET_JOIN || m.kind == FW_NET_RESUMED)
+         {
+            cl.rejoined |= m.kind == FW_NET_RESUMED;
+            waitForState(cl, true);
+         }
+         else if (m.kind == FW_NET_EVENT && cl.ready && cl.id < 2 && m.size == 4)
          {
             fw_net_buffer_t w{m.data, m.size, 0, false};
             confirm(uint32_t(fw_net_get(&w, 4)));
          }
+      }
+      if (!cl.online)
+         return;
       uint32_t ack;
       RelayInfo info;
+      double readStart = cfg.autoPlay ? seconds() : 0;
       if (!cl.read(ack, info, cfg.autoPlay ? freshness : nullptr))
+      {
+         if (cl.ready && seconds() - cl.lastStateTime >= .5)
+            waitForState(cl, true);
          return;
+      }
       Frame &s = cl.incoming;
-      if (cl.state.tick)
+      if (cfg.autoPlay && info.online == N && s.tick > FW_TICK_RATE)
+      {
+         readTime.add(seconds() - readStart);
+         decodeTime.add(decoded);
+      }
+      bool resumed = !cl.ready;
+      cl.ready = true;
+      cl.lastStateTime = seconds();
+      if (!resumed)
          cl.gaps += int((s.tick - cl.state.tick) / snapshotTicks) - 1;
       cl.snapshots++;
       int id = cl.id;
@@ -432,7 +527,8 @@ struct Session
          if (a.kills != cl.state.a[id].kills && a.victim == 1 - id)
             duels++;
          // Only time the hit when its actual firing sequence is still in the snapshot.
-         if (a.hit && a.hit != cl.state.a[id].hit && a.hit == a.shot && seq - a.shotSeq < 256)
+         if (a.hit && a.hit != cl.state.a[id].hit && a.hit == a.shot && seq - a.shotSeq < 256 &&
+             sent[a.shotSeq % 256])
          {
             double elapsed = seconds() - sent[a.shotSeq % 256];
             hitTimes.add(elapsed);
@@ -440,7 +536,14 @@ struct Session
          }
          confirm(a.shotSeq);
          double now = seconds();
-         view.local.reconcile(cl.state.a[id], a, seq, ack, s.tick, pending, now);
+         if (resumed)
+         {
+            view.remote.count = 0;
+            view.propView = cfg.predict ? cl.net.get() : nullptr;
+            motionReport.lastSnapshot = 0;
+            motionReport.previous.clear();
+         }
+         view.local.reconcile(resumed ? Actor{} : cl.state.a[id], a, seq, ack, s.tick, pending, now);
          view.remote.push(s, now);
          if (server && cfg.motionReport && info.online == N && s.tick > FW_TICK_RATE)
             motionReport.add(view.remote, cl.net.get(), server->world, id);
@@ -460,8 +563,18 @@ struct Session
       }
       for (auto &cl : clients)
       {
+         if (!cl.online)
+            continue;
          Input c;
-         if (cl.id >= 2 || cfg.autoPlay)
+         if (!cl.ready)
+         {
+            // Focus is established by the first command. Do not wait for
+            // a snapshot without sending this neutral handshake.
+            c = cl.neutral(seq, cl.id >= 2 || cfg.autoPlay || controls.active);
+            if (cl.id < 2)
+               controls.fire = false;
+         }
+         else if (cl.id >= 2 || cfg.autoPlay)
          {
             c = cl.brain.think(cl.id, cl.state, seq, cl.id < 2 && seq < 300);
             if (cl.id < 2 && seq < FW_TICK_RATE && cl.state.a[cl.id].health)
@@ -479,16 +592,16 @@ struct Session
             controls.fire = false;
             c.seq = seq;
          }
-         if (cl.id < 2)
-         {
-            pending[seq % 256] = c;
-            sent[seq % 256] = seconds();
-            if (cl.state.a[cl.id].health)
-               view.local.advance(c, due);
-         }
          uint8_t bytes[FW_NET_INPUT_BYTES];
          size_t size = writeInput(bytes, cl.id, c);
-         fw_net_send_input(cl.net.get(), seq, bytes, size);
+         bool queued = fw_net_send_input(cl.net.get(), seq, bytes, size);
+         if (cl.id < 2)
+         {
+            pending[seq % 256] = queued ? c : Input{};
+            sent[seq % 256] = queued ? seconds() : 0;
+            if (queued && cl.ready && cl.state.a[cl.id].health)
+               view.local.advance(c, due);
+         }
       }
    }
    void begin()
@@ -605,8 +718,18 @@ struct Session
       if (cfg.autoPlay)
       {
          uint32_t slowest = 0;
+         if (server)
+            server->publishTime.report("publish");
+         decodeTime.report("decode");
+         readTime.report("read");
+         unsigned resumed = 0, ready = 0;
          for (const auto &cl : clients)
+         {
             slowest = std::max(slowest, cl.completeTick ? cl.completeTick - cl.firstTick : UINT32_MAX);
+            resumed += cl.rejoined;
+            ready += cl.rejoined && cl.ready;
+         }
+         printf("recovery resumed=%u ready=%u\n", resumed, ready);
          printf("freshness initial_sync_max_ms=%.1f\n", slowest == UINT32_MAX ? -1 : slowest * 1000. / FW_TICK_RATE);
          freshness[1].report("near");
          freshness[0].report("far");
