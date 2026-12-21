@@ -47,6 +47,8 @@ bool relay_publish(RelayRegistry *registry, fw_net_t *host, uint32_t tick, const
                    const RelayActor *actors, const RelayProp *props);
 bool relay_info(fw_net_t *client, RelayInfo *info);
 uint64_t relay_actor(fw_net_t *client, unsigned index, RelayActor *actor, uint64_t *ack);
+// Drain changes to the whole registry, yielding only zero-based prop indices.
+bool relay_poll_changed_prop(fw_net_t *client, unsigned *index);
 uint64_t relay_prop(fw_net_t *client, unsigned index, RelayProp *prop);
 bool relay_sample_prop(const fw_net_t *client, unsigned index, double tick, RelayProp *prop);
 #ifdef __cplusplus

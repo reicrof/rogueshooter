@@ -313,7 +313,7 @@ struct Client
    Frame state{}, incoming{};
    int id = 0, snapshots = 0, gaps = 0;
    uint32_t firstTick = 0, completeTick = 0;
-   std::vector<uint64_t> ticks;
+   std::vector<uint64_t> ticks, previousTicks;
    uint64_t updates = 0, possible = 0;
    double lastSample = 0, propSeconds = 0;
    bool online = false, ready = false;
@@ -378,7 +378,13 @@ struct Client
          s.a[i] = {{a.x, a.z}, a.yaw, a.pitch, a.shot, a.hit, a.hurt, a.shot_seq,
                    a.kills, a.deaths, a.health, a.dead, a.shield, a.attacker, a.victim, a.active, a.life};
       }
+      // The caller swaps frames after reconciliation. Carry forward the
+      // latest prop cache while keeping the old player states available.
+      std::swap(s.props, state.props);
       auto &p = s.props;
+      unsigned common = ready ? std::min(p.count(), int(info.count)) : 0;
+      if (p.count() > info.count)
+         std::fill(ticks.begin() + info.count, ticks.begin() + p.count(), 0);
       p.spawns = info.spawns;
       p.lastDrop = info.last_drop;
       p.poses.resize(info.count);
@@ -394,32 +400,47 @@ struct Client
       lastSample = steady ? now : 0;
       if (!firstTick)
          firstTick = s.tick;
-      bool complete = true;
-      for (int i = 0; i < info.count; ++i)
+      if (stats && sample)
+         previousTicks.assign(ticks.begin(), ticks.begin() + common);
+      auto refresh = [&](unsigned i)
       {
          RelayProp src;
          uint64_t updated = relay_prop(net.get(), i, &src);
+         if (sample && updated > ticks[i])
+            ++updates;
+         ticks[i] = updated;
          if (!updated)
          {
-            // A nearby slot can arrive before any of its predecessors.
+            p.poses[i] = {};
             p.received[i] = Props::missing;
-            complete = false;
-            ticks[i] = 0;
-            continue;
+            return;
          }
          const float *v = src.position, *q = src.rotation;
          p.poses[i] = {{v[0], v[1], v[2]}, {q[0], q[1], q[2], q[3]}};
          p.received[i] = src.generation;
-         if (stats && sample && ticks[i])
+      };
+      // A prop may arrive before the count grows to include it. Scan the
+      // new range directly, including the whole mirror on join or resume.
+      unsigned index;
+      while (relay_poll_changed_prop(net.get(), &index))
+         if (index < common)
+            refresh(index);
+      for (unsigned i = common; i < info.count; ++i)
+         refresh(i);
+
+      // Age and distance change even when a prop has no new record.
+      if (stats && sample)
+      {
+         Vec3 eye{s.a[id].pos.x, 0, s.a[id].pos.z};
+         for (unsigned i = 0; i < common; ++i)
          {
-            Vec3 d = p.poses[i].pos - Vec3{s.a[id].pos.x, 0, s.a[id].pos.z};
-            stats[d.dot(d) <= NEARBY_RADIUS * NEARBY_RADIUS].add(tick - state.tick, tick, ticks[i], updated);
+            if (!previousTicks[i] || !ticks[i])
+               continue;
+            Vec3 d = p.poses[i].pos - eye;
+            stats[d.dot(d) <= NEARBY_RADIUS * NEARBY_RADIUS].add(tick - state.tick, tick, previousTicks[i], ticks[i]);
          }
-         if (sample && updated > ticks[i])
-            ++updates;
-         ticks[i] = updated;
       }
-      if (complete && !completeTick)
+      if (!completeTick && std::find(p.received.begin(), p.received.end(), Props::missing) == p.received.end())
          completeTick = s.tick;
       // The local player must keep receiving corrections even if the
       // initial prop datagram was lost or the registry is still filling.

@@ -13,6 +13,14 @@ struct fw_net_t
    unsigned sends = 0;
    RelayActor owned{};
    uint32_t tick = 0, ack = 0;
+   RelayInfo info{0, 0, INITIAL_PROPS, 0, {}};
+   struct Slot
+   {
+      RelayProp prop;
+      uint32_t tick;
+   } slots[INITIAL_PROPS + 2]{};
+   std::deque<unsigned> changed;
+   unsigned reads = 0;
 };
 struct RelayRegistry
 {
@@ -70,10 +78,9 @@ extern "C"
       host->owned = actors[0];
       return true;
    }
-   bool relay_info(fw_net_t *, RelayInfo *info)
+   bool relay_info(fw_net_t *net, RelayInfo *info)
    {
-      *info = {};
-      info->count = INITIAL_PROPS;
+      *info = net->info;
       return true;
    }
    uint64_t relay_actor(fw_net_t *net, unsigned index, RelayActor *actor, uint64_t *ack)
@@ -84,7 +91,20 @@ extern "C"
       *ack = net->host->ack;
       return net->host->tick;
    }
-   uint64_t relay_prop(fw_net_t *, unsigned, RelayProp *) { return 0; }
+   bool relay_poll_changed_prop(fw_net_t *net, unsigned *index)
+   {
+      if (net->changed.empty())
+         return false;
+      *index = net->changed.front();
+      net->changed.pop_front();
+      return true;
+   }
+   uint64_t relay_prop(fw_net_t *net, unsigned index, RelayProp *prop)
+   {
+      ++net->reads;
+      *prop = net->slots[index].prop;
+      return net->slots[index].tick;
+   }
    bool relay_sample_prop(const fw_net_t *, unsigned, double, RelayProp *) { return false; }
 }
 
@@ -368,11 +388,109 @@ static void clientLoss()
    assert(cl.online && !cl.ready && !(local.prediction - pos).len());
 }
 
+static void changedProps()
+{
+   Config cfg{};
+   cfg.autoPlay = true;
+   Session session(cfg);
+   Client &cl = session.clients[0];
+   fw_net_t host, &net = *cl.net;
+   net.host = &host;
+   net.info.online = N;
+   host.tick = FW_TICK_RATE;
+   event(cl.net, FW_NET_JOIN);
+   Freshness expected[2];
+   uint64_t updates = 0, possible = 0;
+   auto check = [&](unsigned reads)
+   {
+      const bool sample = cl.ready;
+      auto previous = cl.ticks;
+      host.tick += snapshotTicks;
+      ++host.ack;
+      net.reads = 0;
+      session.receive(cl);
+      assert(cl.ready && cl.state.tick == host.tick && net.changed.empty() && net.reads == reads);
+      const auto &p = cl.state.props;
+      assert(p.count() == net.info.count);
+      // Compare every cached slot and both telemetry groups to a full scan.
+      for (int i = 0; i < p.count(); ++i)
+      {
+         auto &slot = net.slots[i];
+         assert(cl.ticks[i] == slot.tick && p.present(i) == bool(slot.tick));
+         if (!slot.tick)
+            continue;
+         const auto &pose = p.poses[i];
+         assert(p.generation(i) == slot.prop.generation);
+         assert(pose.pos.x == slot.prop.position[0] && pose.pos.y == slot.prop.position[1] &&
+                pose.pos.z == slot.prop.position[2]);
+         assert(pose.rot.x == slot.prop.rotation[0] && pose.rot.y == slot.prop.rotation[1] &&
+                pose.rot.z == slot.prop.rotation[2] && pose.rot.w == slot.prop.rotation[3]);
+         if (sample && slot.tick > previous[i])
+            ++updates;
+         if (sample && previous[i])
+         {
+            Vec3 d = pose.pos - Vec3{host.owned.x, 0, host.owned.z};
+            expected[d.dot(d) <= NEARBY_RADIUS * NEARBY_RADIUS].add(snapshotTicks, host.tick, previous[i], slot.tick);
+         }
+      }
+      if (sample)
+         possible += p.count();
+      assert(cl.updates == updates && cl.possible == possible);
+      for (int i = 0; i < 2; ++i)
+      {
+         const auto &got = session.freshness[i], &want = expected[i];
+         assert(got.ages == want.ages && got.gaps == want.gaps && got.ticks == want.ticks &&
+                got.samples == want.samples && got.updates == want.updates);
+      }
+   };
+   auto change = [&](unsigned i, uint32_t generation)
+   {
+      net.slots[i] = {{{float(i), float(generation), 0}, {0, 0, 0, 1}, generation}, host.tick + snapshotTicks};
+      net.changed.push_back(i);
+   };
+   for (unsigned i = 1; i < INITIAL_PROPS; ++i)
+      change(i, 0);
+   check(INITIAL_PROPS);
+   assert(!cl.completeTick);
+   change(0, 0);
+   change(INITIAL_PROPS, 1); // Pose before count.
+   check(1);
+   assert(cl.completeTick == host.tick);
+   host.owned.x = 10; // Reclassify even unchanged props.
+   check(0);
+
+   net.info.count += 2;
+   change(INITIAL_PROPS + 1, 1);
+   net.slots[1] = {};
+   net.changed.push_back(1);
+   change(3, 2);
+   session.receive(cl); // Stale focus must leave all changes pending.
+   assert(net.changed.size() == 3 && cl.state.props.present(1));
+   check(4);
+   check(0);
+   change(1, 3);
+   check(1);
+
+   event(cl.net, FW_NET_LOST);
+   session.receive(cl);
+   net.info.count = INITIAL_PROPS;
+   net.slots[0] = {};
+   change(3, 4);
+   net.changed.clear(); // Reconnect resets the change feed.
+   host.ack = 0;
+   event(cl.net, FW_NET_RESUMED);
+   session.receive(cl);
+   assert(!cl.ready && cl.state.props.present(0) && cl.state.props.generation(3) == 2);
+   check(INITIAL_PROPS);
+   check(0);
+}
+
 int main()
 {
    firing();
    reservation();
    replacement();
    clientLoss();
-   puts("Relay firing, seat ownership and client reconnect tests passed");
+   changedProps();
+   puts("Relay firing, seat ownership, client reconnect and changed prop tests passed");
 }

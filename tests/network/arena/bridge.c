@@ -129,6 +129,18 @@ uint64_t relay_actor(fw_net_t *client, unsigned index, RelayActor *actor, uint64
    *ack = v->acknowledged;
    return v->tick;
 }
+bool relay_poll_changed_prop(fw_net_t *client, unsigned *index)
+{
+   unsigned slot;
+   while (fw_replica_poll_changed(client, &slot))
+   {
+      if (slot < FIRST_PROP)
+         continue;
+      *index = slot - FIRST_PROP;
+      return true;
+   }
+   return false;
+}
 uint64_t relay_prop(fw_net_t *client, unsigned index, RelayProp *prop)
 {
    const fw_replica_t *v = fw_replica_at(client, FIRST_PROP + index);

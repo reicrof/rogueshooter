@@ -98,6 +98,12 @@ the renderer can distinguish a replacement even when the match-wide drop
 count arrives earlier. A prop can arrive before lower-numbered slots.
 Rendering and aiming skip missing slots until their first update.
 
+Relay reads the full prop range on the first accepted snapshot after
+joining or resuming. It then drains `fw_replica_poll_changed` to update
+cached poses and clear removed slots. Growth also triggers a read of
+each new slot because its pose may have arrived before the count.
+Benchmark age and distance measurements still include unchanged props.
+
 Relay enables `.compact_poses = true` on both endpoints. This is the only
 setting for ordinary Fieldwork physics bodies. Relay owns its transforms
 in a standalone qu3e scene, so its schema identifies the position and
