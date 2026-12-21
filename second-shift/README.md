@@ -98,6 +98,12 @@ Run `make -C second-shift shed` to rebuild just the test map. The keyboard regre
 2. **Turbine Hall** — The center ramp descends between the turbines. The two outer galleries give you a higher line of sight. Clear three Inspectors to open the far shutter.
 3. **Freight Quay** — Use the shipping containers for cover. Clear the final three Inspectors, then step onto the teal pad beside the generator under the far railway.
 
+### Loose freight
+
+The station has 39 loose objects. Try shooting the crate supporting the toolbox on the left, or push the striped drum to your right. The F1 shed has five more objects alongside the target lanes. A shove, melee hit, gunshot or nearby blast can tip the drums and send the cable reels rolling. Loose freight blocks shots without granting hits, kills or tickets. F1 restores placement and momentum. A fresh run resets the stacks.
+
+To place more, add a Blender empty at the support point with a `freight` string of `Crate`, `Drum`, `Reel` or `Toolbox`. The station exporter has a `freight()` helper for this. The local collision dimensions and response are in `freight.c`. The prop library in `art/freight.py` uses metre units and centre pivots. Rebuild with `make station shed freight` in this directory. Run `make freight-preview` to capture the interaction test with the game's sound cues mixed on the simulation timeline.
+
 ### Sound
 
 The game picks a report from the active weapon form and cycles through three takes. Reloads follow the same feed and hand positions as the visible weapon. The latch, extraction, seating and closing cues trigger individually, so pausing or switching weapon interrupts the sequence. The shed plates ring, creature hits sound wet, and shots into empty sky have no impact sound.

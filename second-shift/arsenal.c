@@ -179,8 +179,9 @@ static void confirm(Relay *relay)
    relay->encounter->run.hits++;
 }
 
-static void step_charge(Station *s, uint64_t tick)
+static void step_charge(fw_game_t *g, uint64_t tick)
 {
+   Station *s = g->state;
    Charge *c = &s->arsenal.kit.charge;
    if (!c->active)
       return;
@@ -229,6 +230,7 @@ static void step_charge(Station *s, uint64_t tick)
    if (age % 6)
       return;
    fw_vec3_t offset = fw_sub(c->position, c->launch.camera.eye);
+   freight_blast(g, c->position, stat(&v, "radius", 1.5f) + 1);
    sound_play(&s->sounds, FX_BLAST, (age ? .37f : .66f) * 8 / fmaxf(8, sqrtf(fw_dot(offset, offset))));
    bool struck = false;
    for (unsigned i = 0; i < ROOSTS + e->level.warden_count; i++)
@@ -272,6 +274,7 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
 {
    Station *s = g->state;
    Loadout *k = &s->arsenal.kit;
+   RelayEncounter *e = s->shift.relay.encounter;
    float power = stat(v, "damage", 22);
    if (k->slot == MELEE)
    {
@@ -279,13 +282,20 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
       fw_vec3_t p;
       if (ref.kind == STATION_MINION && ref.object)
          p = minion_center(ref.object);
-      else if (ref.kind == RELAY_WARDEN)
+      else if (ref.kind == RELAY_WARDEN || ref.kind == STATION_FREIGHT)
          p = fw_entity_position(g->entities, center);
       else
          return false;
       fw_vec3_t d = fw_sub(p, fw_entity_position(g->entities, s->shift.relay.encounter->run.player));
       if (hypotf(d.x, d.z) > stat(v, "reach", .64f) + .53f || fabsf(d.y) > 1.55f)
          return false;
+      if (ref.kind == STATION_FREIGHT)
+      {
+         const Cargo *c = ref.object;
+         freight_push(e, c, view.forward, 4.2f);
+         sound_play(&s->sounds, c->type == CRATE || c->type == REEL ? FX_WOOD : FX_STEEL, .45f);
+         return false;
+      }
       bool contact = hit(s, center, 1 + (int)((power + stat(v, "poise", 0)) / 24), view.forward, tick);
       if (contact)
          sound_play(&s->sounds, FX_FLESH, .59f);
@@ -294,6 +304,7 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
    unsigned pellets = stat(v, "pellets", strstr(wk_form(v), "shotgun") || !strcmp(wk_form(v), "double_barrel") ? 6 : 1);
    bool struck = false;
    bool target_plate = false;
+   const Cargo *stock = NULL;
    for (unsigned i = 0; i < pellets; i++)
    {
       fw_entity_id_t target = center;
@@ -313,6 +324,15 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
          dir = ray.forward;
          fw_alloc_tmp_end(&temp);
       }
+      fw_entity_ref_t ref = fw_entity_lookup(g->entities, target);
+      if (ref.kind == STATION_FREIGHT)
+      {
+         const Cargo *c = ref.object;
+         if (c != stock)
+            freight_push(e, c, dir, pellets > 1 ? 5.5f : fminf(6, 2.4f + power * .038f));
+         stock = c;
+         continue;
+      }
       if (!target.value)
          target_plate |= workshop_score(g, view.camera.eye, dir);
       struck |= hit(s, target, pellets > 1 ? 1 : 1 + (int)(power / 42), dir, tick);
@@ -320,6 +340,8 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
    // One impact for the whole volley. A miss into open sky makes no ricochet.
    if (struck)
       sound_play(&s->sounds, FX_FLESH, .31f);
+   else if (stock)
+      sound_play(&s->sounds, stock->type == CRATE || stock->type == REEL ? FX_WOOD : FX_STEEL, .41f);
    else if (target_plate)
       sound_play(&s->sounds, FX_STEEL, .41f);
    else
@@ -356,7 +378,7 @@ void arsenal_tick(fw_game_t *g)
       k->reload_ticks = 0;
    }
    mechanism_tick(&s->sounds, k, tick);
-   step_charge(s, tick);
+   step_charge(g, tick);
    if (k->impact && tick >= k->impact)
    {
       k->impact = 0;

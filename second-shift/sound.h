@@ -40,6 +40,8 @@ typedef struct
    const fw_audio_clip_t *clips[FX_COUNT][3];
    unsigned next[FX_COUNT];
    fw_audio_playback_t voices[8];
+   // Optional fixed-frame recorder. Gameplay never depends on the wall clock.
+   void (*record)(const char *path, unsigned slot, float gain);
 } SoundBank;
 
 bool sound_init(SoundBank *bank, fw_audio_t *audio);

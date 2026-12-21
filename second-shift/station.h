@@ -2,6 +2,7 @@
 #include "arsenal.h"
 #include "sound.h"
 #include "fragments.h"
+#include "freight.h"
 #include "game/backdrop.h"
 
 enum
@@ -74,6 +75,7 @@ extern const Destination destinations[DISTRICTS];
 typedef struct
 {
    Scenery scenery;
+   Freight freight;
    Roost roosts[ROOSTS];
    fw_debris_t *physics;
    FragmentBurst effects[ROOSTS];
@@ -101,12 +103,14 @@ typedef struct
       uint64_t flash;
    } guards[RELAY_ENTITY_CAPACITY];
    Minion pack[ROOSTS];
+   CargoSave cargo[FREIGHT_MAX];
+   unsigned cargo_count;
 } ReturnPoint;
 
 typedef struct
 {
    ReturnPoint saved;
-   bool active, hidden, tuning;
+   bool active, hidden, tuning, returning;
    fw_ui_nav_t sliders;
    unsigned row, choice[6], map, formation;
    unsigned rings, bulls;
@@ -168,6 +172,7 @@ typedef struct
    Arsenal arsenal;
    bool show_colliders, pacified;
    SoundBank sounds;
+   const fw_part_t *stock[STOCK_TYPES];
    GibRig rigs[MINION_TYPES];
    const fw_animated_model_t *model[BURRLINGS];
    const fw_animation_clip_t *motion[BURRLINGS][BEHAVIORS];

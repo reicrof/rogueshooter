@@ -657,6 +657,165 @@ static void shoot_once(void)
    SDL_PushEvent(&e);
 }
 
+static FILE *track_file;
+static unsigned track_tick;
+static void note_sound(const char *path, unsigned slot, float gain)
+{
+   fprintf(track_file, "%u %u %f %s\n", track_tick, slot, gain, path);
+}
+
+// Use the actual player camera and mouse events. The optional recording is
+// taken before the HUD. Every sound and physics change runs on the fixed clock.
+static void freight_check(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Station *s = &test->station;
+   RelayRun *r = &s->shift.relay.encounter->run;
+   Freight *f = &s->habitat->freight;
+   unsigned frame = test->frame++;
+   s->pacified = true;
+   if (frame == 0)
+   {
+      test->record = SDL_getenv("SHIFT_STOCK_PREVIEW") != NULL;
+      if (test->record)
+      {
+         track_file = fopen("stock/cues.txt", "w");
+         CHECK(track_file);
+         s->sounds.record = note_sound;
+      }
+      // Keep the shooting lane free while measuring the displacement of each load.
+      RelayEncounter *e = s->shift.relay.encounter;
+      for (unsigned i = 0; i < e->level.warden_count; i++)
+         if (e->level.wardens[i].room == r->room)
+            CHECK(relay_defeat(e, e->level.wardens + i));
+   }
+   track_tick = frame + 1;
+   if (test->record && frame < 540)
+   {
+      char path[64];
+      snprintf(path, sizeof path, "stock/%04u.png", frame);
+      CHECK(readback(g->renderer, info, test->capture_target, path));
+   }
+   if (frame == 543)
+   {
+      CHECK(s->lab.active && f->count == 5);
+      press(SDL_SCANCODE_F1);
+      return;
+   }
+   CHECK(f->count == 39);
+   unsigned drum = 0, crate = 0, reel = 0;
+   for (unsigned i = 0; i < f->count; i++)
+   {
+      const Cargo *c = &f->items[i];
+      if (c->type == DRUM && f->bases[i].z > 5)
+         drum = i;
+      if (c->type == CRATE && f->bases[i].z > 7)
+         crate = i;
+      if (c->type == REEL && f->bases[i].z > -1)
+         reel = i;
+      if (frame == 34)
+      {
+         fw_vec3_t p = fw_entity_position(g->entities, c->id);
+         fw_vec3_t d = fw_sub(p, f->bases[i]);
+         if (hypotf(d.x, d.z) > .08f || d.y < .1f || d.y > .53f)
+            fprintf(
+                stderr,
+                "Unstable freight %u type %d base %.2f %.2f %.2f delta %.2f %.2f %.2f\n",
+                i,
+                c->type,
+                f->bases[i].x,
+                f->bases[i].y,
+                f->bases[i].z,
+                d.x,
+                d.y,
+                d.z);
+         CHECK(hypotf(d.x, d.z) < .08f && d.y > .1f && d.y < .53f);
+      }
+   }
+   fw_entity_id_t barrel = f->items[drum].id, box = f->items[crate].id;
+   fw_vec3_t at = frame < 92    ? minion_center(s->habitat->animals)
+                  : frame < 195 ? fw_entity_position(g->entities, barrel)
+                  : frame < 286 ? fw_entity_position(g->entities, box)
+                                : minion_center(s->habitat->animals + 5);
+   // Smooth turns stop before firing so recoil and barrel motion are visible.
+   unsigned start = frame < 92 ? 3 : frame < 195 ? 92 : frame < 286 ? 195 : 286;
+   unsigned end = frame < 92 ? 38 : frame < 195 ? 127 : frame < 286 ? 236 : 338;
+   if (frame >= start && frame <= end)
+   {
+      fw_vec3_t d = fw_sub(at, relay_camera(g, 1).eye);
+      float blend = fminf(1, 3.f / (end + 1 - frame));
+      r->yaw += (atan2f(d.x, -d.z) - r->yaw) * blend;
+      r->pitch += (atan2f(d.y, hypotf(d.x, d.z)) - r->pitch) * blend;
+   }
+   if (frame == 42 || frame == 130 || frame == 240 || frame == 416)
+   {
+      fw_entity_id_t target = frame == 42    ? s->habitat->animals[0].id
+                              : frame == 130 ? barrel
+                              : frame == 240 ? box
+                                             : s->habitat->animals[5].id;
+      CHECK(relay_sample_target(g, 1).value == target.value);
+      shoot_once();
+   }
+   if (frame == 43)
+      CHECK(s->habitat->animals[0].released && s->sounds.next[FX_BURST] == 1);
+   if (frame == 166)
+      CHECK(s->sounds.next[FX_STEEL] && fw_entity_position(g->entities, barrel).z < f->bases[drum].z - .35f);
+   if (frame == 275)
+   {
+      CHECK(s->sounds.next[FX_WOOD] && fw_entity_position(g->entities, box).z < f->bases[crate].z - .25f);
+      CHECK(r->hits == 1 && r->shots == 3);
+      press(SDL_SCANCODE_R);
+   }
+   if (frame == 370)
+      press(SDL_SCANCODE_2);
+   if (frame == 450)
+      press(SDL_SCANCODE_R);
+   if (frame == 540)
+   {
+      if (test->record)
+      {
+         s->sounds.record = NULL;
+         CHECK(!fclose(track_file));
+      }
+      CHECK(s->habitat->animals[5].released && r->shots == 4 && r->hits == 2);
+      freight_blast(g, fw_add(f->bases[reel], fw_vec3(0, .3f, .7f)), 2.5f);
+   }
+   if (frame == 542)
+   {
+      CHECK(fw_entity_velocity(g->entities, f->items[reel].id).z < -.5f);
+      press(SDL_SCANCODE_ESCAPE);
+      press(SDL_SCANCODE_F1);
+   }
+   if (frame == 544)
+   {
+      CHECK(fw_game_paused(g) && !s->lab.active);
+      for (unsigned i = 0; i < f->count; i++)
+      {
+         fw_body_pose_t before = s->lab.saved.cargo[i].pose, after = fw_entity_pose(g->entities, f->items[i].id, 1);
+         fw_vec3_t d = fw_sub(before.position, after.position);
+         float dot = 0;
+         for (int j = 0; j < 4; j++)
+            dot += before.rotation[j] * after.rotation[j];
+         CHECK(fw_dot(d, d) < .0001f && fabsf(dot) > .999f);
+      }
+      press(SDL_SCANCODE_R);
+   }
+   if (frame == 548)
+   {
+      CHECK(!r->shots && fabsf(fw_entity_position(g->entities, barrel).z - f->bases[drum].z) < .02f);
+      // Walk directly into the drum. Its rigid body must also react without firing.
+      r->yaw = .35f;
+      key(SDL_SCANCODE_W, true);
+   }
+   if (frame == 601)
+   {
+      key(SDL_SCANCODE_W, false);
+      CHECK(fw_entity_position(g->entities, barrel).z < f->bases[drum].z - .32f);
+      puts("PASS  Stable freight, shots, blast, F1 pose restore, restart and player push");
+      fw_game_exit(g, 0);
+   }
+}
+
 // Capture real fixed ticks through the same keyboard, camera and combat path.
 // Readback precedes the HUD. Leave captions and overlays out of the footage.
 static void showcase(fw_game_t *g, fw_frame_info_t info)
@@ -1650,6 +1809,13 @@ int main(int argc, char **argv)
          m.fixed_update = track_time;
          m.presented = track_frame;
       }
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--freight"))
+   {
+      cfg.width = SDL_getenv("SHIFT_STOCK_PREVIEW") ? 1024 : 512;
+      cfg.height = cfg.width * 9 / 16;
+      m.camera = relay_camera;
+      m.presented = freight_check;
    }
    else if (argc > 1 && !strcmp(argv[1], "--menu"))
    {

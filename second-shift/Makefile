@@ -15,7 +15,7 @@ CPPFLAGS += -DNDEBUG
 endif
 CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
 LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
-COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o menu.o backdrop.o workshop.o arsenal.o sound.o hands.o handling.o pursuit.o ragwing.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
+COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o menu.o backdrop.o workshop.o arsenal.o sound.o hands.o handling.o pursuit.o freight.o ragwing.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
 SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
 SHADERS += $(OUT)/shaders/game/backdrop_blur.frag.spv $(OUT)/shaders/game/backdrop_grade.frag.spv
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
@@ -25,7 +25,7 @@ ROGUELIKE ?= ../../Roguelike
 PLANNER ?= $(ROGUELIKE)/build/debug/roguelike
 DISTRICTS := saltworks kiln-row night-mail
 YARD_SOUNDS := $(addprefix $(OUT)/,$(wildcard assets/audio/yard/*.wav))
-DATA := $(YARD_SOUNDS) $(addprefix $(OUT)/assets/maps/,$(addsuffix .glb,$(DISTRICTS))) $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/ragwing.glb $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/maps/test-shed.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav $(OUT)/assets/audio/ragwing-burst.wav
+DATA := $(YARD_SOUNDS) $(addprefix $(OUT)/assets/maps/,$(addsuffix .glb,$(DISTRICTS))) $(addprefix $(OUT)/assets/burrlings/,$(BURR_ASSETS)) $(SHADERS) $(OUT)/assets/ui/type.r8 $(GUNS) $(OUT)/assets/freight.glb $(OUT)/assets/ragwing.glb $(OUT)/assets/gloves.glb $(OUT)/assets/maps/second-shift.glb $(OUT)/assets/maps/test-shed.glb $(OUT)/assets/shift-actors.glb $(OUT)/assets/audio/tagger.wav $(OUT)/assets/audio/confirm.wav $(OUT)/assets/audio/ragwing-burst.wav
 
 .PHONY: all run art check capture
 all: $(OUT)/second-shift
@@ -36,7 +36,11 @@ districts:
 	@for map in $(DISTRICTS); do \
 	  blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/districts.py -- "$$map" "$(PLANNER)" "$(ROGUELIKE)" || exit 1; \
 	done
-.PHONY: shed
+.PHONY: shed freight station
+freight:
+	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/freight.py
+station:
+	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)" --station
 shed:
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)" --shed
 .PHONY: gloves
@@ -46,7 +50,7 @@ gloves:
 ragwing:
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/ragwing.py
 	python3 art/ragwing_sound.py
-art: shed gloves ragwing sounds
+art: shed gloves ragwing sounds freight
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/equipment.py
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)"
 check: $(OUT)/check physics-check check-routes
@@ -146,6 +150,7 @@ $(TITLE):text='NIGHT MAIL':enable='gte(n,384)'" \
 
 check-routes: $(OUT)/check check-districts
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --menu
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --freight
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --grain
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --ragwing
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --shed
@@ -236,3 +241,15 @@ flight-video:
 	    [a]adelay=76000S[first];[b]adelay=271200S[second];[first][second]amix=inputs=2:normalize=0,apad=whole_len=494400,asetpts=N/SR/TB[mix]" \
 	  -map 0:v -map "[mix]" -t 10.3 -c:a aac -b:a 160k \
 	  -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart examples/ragwing.mp4
+
+.PHONY: freight-preview freight-video
+freight-preview: $(OUT)/check
+	mkdir -p $(OUT)/stock
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy SHIFT_STOCK_PREVIEW=1 ./check --freight
+	$(MAKE) freight-video OUT="$(OUT)"
+freight-video:
+	@test -f $(OUT)/stock/0539.png || { echo "Incomplete stock capture"; exit 1; }
+	mkdir -p examples
+	python3 art/mix.py "$(OUT)"
+	ffmpeg -loglevel error -y -framerate 60 -i $(OUT)/stock/%04d.png -i $(OUT)/stock/mix.wav \
+	  -t 9 -c:v libx264 -crf 17 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart examples/freight.mp4

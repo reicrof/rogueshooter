@@ -13,6 +13,14 @@ static unsigned takes(Cue cue)
    return cue <= FX_BLAST ? 3 : cue <= FX_WOOD ? 2 : 1;
 }
 
+static void clip_path(char path[100], Cue cue, unsigned i)
+{
+   if (takes(cue) > 1)
+      snprintf(path, 100, "assets/audio/yard/%s%u.wav", names[cue], i);
+   else
+      snprintf(path, 100, "assets/audio/%s%s.wav", cue == FX_BURST ? "" : "yard/", names[cue]);
+}
+
 bool sound_init(SoundBank *bank, fw_audio_t *audio)
 {
    bank->mixer = audio;
@@ -23,10 +31,7 @@ bool sound_init(SoundBank *bank, fw_audio_t *audio)
       for (unsigned i = 0; i < takes(cue); i++)
       {
          char path[100];
-         if (takes(cue) > 1)
-            snprintf(path, sizeof path, "assets/audio/yard/%s%u.wav", names[cue], i);
-         else
-            snprintf(path, sizeof path, "assets/audio/%s%s.wav", cue == FX_BURST ? "" : "yard/", names[cue]);
+         clip_path(path, cue, i);
          bank->clips[cue][i] = fw_audio_load_wav(audio, path);
          if (!bank->clips[cue][i])
          {
@@ -51,6 +56,12 @@ void sound_play(SoundBank *bank, Cue cue, float gain)
                    : cue == FX_HURT  ? 5
                    : cue <= FX_WOOD  ? 6
                                      : 7;
+   if (bank->record)
+   {
+      char path[100];
+      clip_path(path, cue, n % takes(cue));
+      bank->record(path, slot, gain);
+   }
    if (bank->voices[slot])
       fw_audio_stop(bank->mixer, bank->voices[slot]);
    bank->voices[slot] = fw_audio_play(bank->mixer, 0, clip, gain, false);

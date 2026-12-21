@@ -459,7 +459,8 @@ def canteen():
     block(m,iron,(-7.05,11,3.777),(6.49,10.94,.252))
     m.box(teal,(-6.69,11,3.88),(7.21,10.89,.145))
     for y in [7.99,13.98]:
-        block(m,cement,(-7.17,y,.394),(2.947,.983,.806))
+        m.box(cement,(-7.17,y,.394),(2.947,.983,.806))
+        solid('Counter',(-7.17,y,.42875),(3.012,1.013,.8575))
         m.box(cream,(-7.17,y,.818),(3.012,1.013,.079))
         kettle(m,-7.07,y,.858)
         for s in [-1,1]:
@@ -471,6 +472,25 @@ def canteen():
         m.tube(iron,(-7.17,y,2.87),(-7.17,y,3.72),.021)
         m.tube(teal,(-7.17,y,2.621),(-7.17,y,2.882),.36,.086,n=24)
         m.tube(ivory,(-7.17,y,2.587),(-7.17,y,2.633),.309,n=24)
+    # The long wall below the canteen windows has a tiled dado and tea shelf.
+    for j in range(3):
+        for i in range(31):
+            m.box(teal if j < 2 else cream,(-9.753,6.31+i*.315,.175+.309*j),(.045,.301,.295))
+    m.box(iron,(-9.673,11,.981),(.323,9.72,.091))
+    for i in range(11):
+        y=9.57+i*.255
+        mat=(red,cream,teal,cream)[i%4]
+        m.tube(mat,(-9.61,y,1.027),(-9.61,y,1.228),.082,n=12)
+        m.tube(zinc,(-9.61,y,1.225),(-9.61,y,1.253),.086,n=12)
+        m.box(cream if mat!=cream else red,(-9.529,y,1.124),(.014,.089,.082))
+    for y in (8.42,13.57):
+        m.box(iron,(-9.63,y,2.139),(.095,1.244,1.702))
+        m.box(coal,(-9.57,y,2.139),(.052,1.125,1.574))
+        m.box(cream,(-9.534,y,2.67),(.016,.729,.133))
+        for j in range(5):
+            w=.38+.174*sin(j*2.31)
+            m.box(cream,(-9.535,y-.423+w/2,2.379-j*.206),(.014,w,.034))
+            m.box(amber,(-9.535,y+.356,2.379-j*.206),(.014,.117,.043))
     stores(m,-5.12,5.393,0)
     m.tube(iron,(-8.38,12.3,3.9),(-8.38,12.3,5.511),.183)
     m.tube(iron,(-8.38,12.3,5.485),(-8.38,12.3,5.656),.349)
@@ -701,6 +721,107 @@ def inspector():
     leg.solid(coal,(0,-.077,-.644),(.201,.364,.176),.36)
     finish(leg)
 
+def freight(layout):
+    # Each empty marks a support point. The game owns the rigid body and mesh.
+    for i,(kind,x,y,h) in enumerate(layout):
+        ob=bpy.data.objects.new(f"Cargo {i:02d}",None)
+        bpy.context.collection.objects.link(ob)
+        ob.location=x,y,h
+        roles[ob.name]=dict(freight=kind)
+
+
+def station_stock():
+    freight([
+        ('Crate',-1.40,-7.43,0), ('Toolbox',-1.42,-7.43,.77),
+        ('Drum',1.46,-5.38,0), ('Toolbox',1.475,-1.89,0),
+        ('Reel',-1.46,.08,0), ('Crate',-3.47,2.05,0),
+        ('Drum',-3.06,2.89,0), ('Drum',-3.8,2.91,0),
+        ('Crate',4.88,2.13,0), ('Crate',5.7,2.15,0), ('Crate',5.24,2.13,.77),
+        ('Reel',4.51,3.46,0), ('Toolbox',-8.22,7.95,.86),
+        ('Drum',-2.23,15.73,0), ('Crate',-3.14,15.77,0),
+        ('Reel',-4.43,20.2,0), ('Drum',4.62,20.72,0), ('Toolbox',3.85,20.55,0),
+        ('Drum',-9.93,27.37,0), ('Drum',-10.64,27.4,0), ('Crate',-10.26,28.25,0),
+        ('Reel',9.93,32.34,0), ('Toolbox',9.01,31.57,0),
+        ('Drum',3.38,29.33,-2), ('Toolbox',-2.34,34.03,-2),
+        ('Crate',-6.81,40.36,0), ('Crate',-7.65,40.4,0), ('Toolbox',-7.44,40.41,.77),
+        ('Drum',-3.65,49.85,0), ('Drum',-3.7,50.66,0),
+        ('Reel',4.71,49.98,0), ('Crate',5.73,50.51,0), ('Crate',6.55,50.52,0),
+        ('Crate',6.18,50.52,.77), ('Toolbox',5.02,51.03,0),
+        ('Drum',3.37,58.21,0), ('Reel',-4.46,56.77,0),
+        ('Crate',-5.22,63.67,0), ('Drum',5.47,63.36,0)
+    ])
+    m=Mesh("Night maintenance")
+    # A pair of feeder lines underneath the handrail, insulated at each post.
+    for side in (-1,1):
+        x=side*1.944
+        for i in range(6):
+            y=-12.4+i*2.2
+            for j in (0,1):
+                z=.35+.09*j
+                line(m,(x,y,z),(x,y+2.2,z),.092,.025,coal if j else red)
+                m.tube(zinc,(x,y-.043,z),(x,y+.043,z),.044,n=8)
+            m.box(iron,(x,y,.33),(.065,.125,.415))
+            m.box(amber,(x,y-.065,.48),(.058,.012,.053))
+        for i in range(7):
+            m.box(iron,(side*1.783,-8.88+i*.088,.005),(.175,.047,.009))
+        for y in (-6.35,-.76):
+            m.box(iron,(side*1.836,y,.873),(.068,.57,.36))
+            for i in range(3):
+                m.box(cream,(side*1.796,y-.14+i*.14,.873),(.012,.067,.266),(-23,0,0))
+    # A recessed route indicator above each shutter, including a lit arrow.
+    for y,count in ((17.65,1),(45.65,2)):
+        m.box(coal,(0,y,4.115),(3.39,.205,.95))
+        m.box(teal,(0,y-.111,4.115),(3.26,.042,.83))
+        for i in range(count):
+            m.box(ivory,(-1.15+i*.34,y-.139,4.115),(.152,.023,.53))
+        m.box(ivory,(.565,y-.138,4.06),(1.26,.028,.082))
+        for s in (-1,1):
+            m.box(ivory,(.987,y-.157,4.06+s*.144),(.511,.021,.083),(0,s*34,0))
+        for x in (-1.37,1.37):
+            m.tube(iron,(x,y,4.58),(x,y,5.08),.036)
+    # Pressure taps, isolation wheels and inspection dials on the return pipes.
+    for side in (-1,1):
+        x=side*11.27
+        for y in (23.14,29.64,36.75,41.71):
+            m.tube(iron,(x,y,.03),(x,y,3.68),.113,n=16)
+            m.tube(iron,(x,y,3.64),(side*11.79,y,3.64),.113,n=16)
+            for z in (.18,.99,1.61,3.18):
+                m.tube(zinc,(x,y,z),(x,y,z+.085),.143,n=16)
+            m.tube(coal,(x,y,1.33),(x-side*.32,y,1.33),.064,n=8)
+            m.tube(coal,(x,y,2.13),(x-side*.196,y,2.13),.204,n=24)
+            m.tube(cream,(x-side*.189,y,2.13),(x-side*.21,y,2.13),.181,n=24)
+            m.tube(red,(x-side*.211,y,2.13),(x-side*.211,y+.069,2.252),.016)
+            def rim(i):
+                a=i*tau/16
+                return x-side*.318,y+.262*cos(a),1.33+.262*sin(a)
+            for i in range(16):
+                m.tube(red,rim(i),rim(i+1),.029,n=6)
+                if not i%4:
+                    m.tube(red,(x-side*.318,y,1.33),rim(i),.017,n=6)
+            solid("Valve",(x-side*.09,y,1.84),(.49,.44,3.68))
+        # Yellow anti-slip marks along the pit.
+        for i in range(25):
+            m.box(amber,(side*6.29,22.43+i*.787,.008),(.162,.329,.012),(0,0,side*32))
+    # Mooring bollards and fork pockets at the freight end.
+    for side in (-1,1):
+        for y in (48,54,60,66):
+            x=side*11.18
+            block(m,iron,(x,y,.127),(.874,.844,.254))
+            for dy in (-.174,.174):
+                m.tube(coal,(x,y+dy,.24),(x,y+dy,.764),.131)
+                m.tube(amber,(x,y+dy,.66),(x,y+dy,.751),.134)
+                m.tube(iron,(x,y+dy,.749),(x,y+dy,.814),.177)
+    for x,y in ((-5.49,47.43),(7.96,51.86),(-5.78,57.72),(5.12,61.66)):
+        for j in range(3):
+            h=.156*j
+            for u in (-.58,0,.58):
+                m.box(brick,(x+u,y,h+.056),(.112,1.2,.107))
+            for i in range(7):
+                m.box(cream if i%2 else cement,(x,y-.525+i*.175,h+.131),(1.469,.147,.05))
+        solid("Pallets",(x,y,.234),(1.469,1.2,.468))
+    finish(m)
+
+
 def proving_room():
     """The night depot. A clear centre lane and vault tests to either side."""
     m=Mesh("Test shed")
@@ -775,6 +896,8 @@ def proving_room():
     marker('Test shed','player',(0,-5.95,.93))
     marker('Test shed','exit',(0,16,.51))  # Inert extraction beyond the backstop
     marker('Test shed','warden',(0,9.32,.93))
+    freight([('Crate',-3.1,-2.6,0),('Toolbox',-3.12,-2.59,.77),
+             ('Drum',-4.16,-2.26,0),('Reel',3.49,-2.49,0),('Drum',4.36,-2.76,0)])
     write_map(dest/'maps/test-shed.glb')
 
 
@@ -791,7 +914,10 @@ if __name__ == "__main__":
     quay()
     highline()
     district()
+    station_stock()
     write_map(dest/'maps/second-shift.glb')
+    if '--station' in sys.argv:
+        sys.exit(0)
     for ob in list(bpy.context.collection.objects):
         bpy.context.collection.objects.unlink(ob)
     last_electric()

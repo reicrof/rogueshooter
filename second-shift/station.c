@@ -72,11 +72,12 @@ static void restored(fw_game_t *g, void *root)
    (void)root;
    Station *s = g->state;
    Habitat *h = s->habitat;
+   h->freight.items = fw_world_resolve(g->level, h->freight.records);
    h->animals = fw_world_resolve(g->level, h->animal_records);
    clear_effects(h);
 }
 
-static bool populate(Habitat *h, RelayEncounter *e)
+static bool populate(Habitat *h, RelayEncounter *e, const CargoSave *saved)
 {
    clear_effects(h);
    const Roost *roosts = h->roosts;
@@ -110,7 +111,7 @@ static bool populate(Habitat *h, RelayEncounter *e)
       if (!b->id.value)
          return false;
    }
-   return true;
+   return freight_spawn(&h->freight, e, saved);
 }
 
 static bool prepare(const fw_game_t *g, fw_game_map_t *map)
@@ -126,21 +127,20 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
    }
    h->animals = fw_world_array(map->level, Minion, ROOSTS);
    h->animal_records = fw_world_ref(map->level, h->animals);
-   // The walking colliders stop at the masonry. Include the visible trim
-   // at the two roosts from canteen() and engine_room() in create_shift.py.
+   // Include the visible trim at the Turbine Hall roost in the debris scene.
    fw_map_collider_t panel = {
        .next = fw_map_colliders(map->asset),
        .center = {-11.763f, .838f, -25.966f},
        .size = {.223f, 1.675f, 3.723f},
        .axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-   fw_map_collider_t top = {
-       .next = &panel,
-       .center = {-7.17f, .818f, -13.98f},
-       .size = {3.012f, .079f, 1.013f},
-       .axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-   const fw_map_collider_t *solids = !strcmp(e->level.start->name, "Platform 12") ? &top : fw_map_colliders(map->asset);
+   const fw_map_collider_t *solids =
+       !strcmp(e->level.start->name, "Platform 12") ? &panel : fw_map_colliders(map->asset);
    h->physics = fragments_create(solids, fw_physics_gravity(e->world), ROOSTS);
-   return h->physics && populate(h, e);
+   if (!h->physics || !freight_read(&h->freight, map))
+      return false;
+   const Workshop *lab = &((Station *)g->state)->lab;
+   bool restore = lab->returning && lab->saved.cargo_count == h->freight.count;
+   return populate(h, e, restore ? lab->saved.cargo : NULL);
 }
 
 static void activate(fw_game_t *g, const fw_game_map_t *map)
@@ -166,7 +166,8 @@ static bool start(fw_game_t *g)
 {
    Station *s = g->state;
    s->shift.custom = true;
-   if (!shift_module().init(g) || !arsenal_init(g) || !backdrop_init(&s->menu.backdrop, g->renderer))
+   if (!shift_module().init(g) || !arsenal_init(g) || !freight_load(g) ||
+       !backdrop_init(&s->menu.backdrop, g->renderer))
       return false;
    if (!sound_init(&s->sounds, s->shift.relay.audio))
       fw_log(FW_LOG_WARNING, "station", "Sound bank unavailable: %s", fw_audio_error());
@@ -256,7 +257,7 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
       menu_home(&s->menu);
    else
       s->selection = s->shift.scenery.district;
-   if (restart && !fw_game_paused(g) && (!populate(s->habitat, e) || !arsenal_reset(&s->arsenal)))
+   if (restart && !fw_game_paused(g) && (!populate(s->habitat, e, NULL) || !arsenal_reset(&s->arsenal)))
       fw_game_exit(g, 1);
    if (restart && !fw_game_paused(g) && s->lab.active && s->lab.map == 0)
       workshop_setup(g);
@@ -417,7 +418,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    shift_module().build_scene(ctx, scene);
    uint64_t tick = s->shift.relay.encounter->run.time.game_ticks;
    fw_model_batch_t *models = fw_alloc_push_struct_array(ctx->frame, fw_model_batch_t, ROOSTS);
-   fw_rigid_batch_t *rigid = fw_alloc_push_struct_array(ctx->frame, fw_rigid_batch_t, scene->rigid_count + ROOSTS);
+   fw_rigid_batch_t *rigid = fw_alloc_push_struct_array(ctx->frame, fw_rigid_batch_t, scene->rigid_count + ROOSTS + 1);
    memcpy(rigid, scene->rigid, sizeof(*rigid) * scene->rigid_count);
    scene->rigid = rigid;
    scene->models = models;
@@ -428,7 +429,8 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    scene->lights = lights;
    scene->light_count = 0;
    unsigned count = scene->parts.count;
-   fw_part_batch_t *parts = fw_alloc_push_struct_array(ctx->frame, fw_part_batch_t, count + ROOSTS * GIB_MESHES);
+   fw_part_batch_t *parts =
+       fw_alloc_push_struct_array(ctx->frame, fw_part_batch_t, count + ROOSTS * GIB_MESHES + STOCK_TYPES);
    memcpy(parts, scene->parts.batches, count * sizeof(*parts));
    for (unsigned i = 0; i < ROOSTS; i++)
    {
@@ -503,6 +505,8 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       pick->flags = FW_RIGID_PICK;
       pick->entities = &b->id;
    }
+   if (s->habitat->freight.count)
+      count += freight_draw(ctx, parts + count, &rigid[scene->rigid_count++], scene, lights);
    scene->parts = (fw_parts_t){parts, count};
    arsenal_world(ctx, scene);
 }

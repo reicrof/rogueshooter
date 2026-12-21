@@ -76,6 +76,8 @@ static void remember(fw_game_t *g)
    p->colliders = s->show_colliders;
    p->quiet_use = s->shift.quiet_use;
    p->kit = s->arsenal.kit;
+   p->cargo_count = s->habitat->freight.count;
+   freight_save(&s->habitat->freight, g, p->cargo);
    p->rooms = e->level.room_count;
    p->wardens = e->level.warden_count;
    for (unsigned i = 0; i < p->rooms; i++)
@@ -482,10 +484,15 @@ bool workshop_event(fw_game_t *g, const fw_game_event_t *ev)
             s->shift.notice_until = s->shift.relay.encounter->run.time.game_ticks + 180;
          }
       }
-      else if (fw_game_load_map(g, destinations[lab->saved.district].path))
-         restore(g);
       else
-         lab->notice = "Return failed   /   F1 to retry";
+      {
+         lab->returning = true;
+         if (fw_game_load_map(g, destinations[lab->saved.district].path))
+            restore(g);
+         else
+            lab->notice = "Return failed   /   F1 to retry";
+         lab->returning = false;
+      }
       return true;
    }
    if (!lab->active || fw_game_paused(g))
