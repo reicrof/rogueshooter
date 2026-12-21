@@ -88,7 +88,8 @@ The original cargo stays in play.
 
 Build both processes with the same Fieldwork networking checkout. The
 wire protocol uses `fieldwork/2` for grouped inputs and a new schema tag
-for short replica headers. Older binaries cannot join an upgraded host.
+for short replica headers. Version 1 binaries cannot join a version 2 host.
+Join boost and distant scheduling are server settings within version 2.
 Relay sends up to five unconfirmed commands. Five consecutive 22-byte
 commands share a single header, so a full recovery packet takes 120 bytes
 before QUIC. Acknowledgments usually make the window shorter on a LAN.
@@ -101,12 +102,25 @@ enables Fieldwork's `.adaptive_priority` with a six-metre distance scale.
 Faster objects and objects moving toward a player get a boost. Waiting
 time and an initial delivery bonus help other objects catch up. The
 ordinary rotation gets first use of an eighth of the remaining space.
-Each packet can be
-applied independently. The last acknowledged values are the baseline for
+Each packet can be applied independently. The last acknowledged values are the baseline for
 the next delta. Recycled balls carry a generation with their pose, so
 the renderer can distinguish a replacement even when the match-wide drop
 count arrives earlier. A prop can arrive before lower-numbered slots.
 Rendering and aiming skip missing slots until their first update.
+
+The host asks Fieldwork when to prepare a publication. At 60 Hz the
+normal interval is two simulation ticks. For up to one second after join
+or resume, the host can use the intervening ticks to send the joining
+player more of the initial world. The pass keeps the player and roster
+first and stops after one sweep. It pauses when acknowledgements fall
+behind. Established players continue at their usual rate. The viewer
+keeps the full interpolation history at either cadence.
+
+Relay sets the adaptive freshness target to 1,100 ms. A change that has
+waited longer gets a progressively larger priority bonus, trading some
+nearby updates for more frequent distant updates. Actual gaps depend on
+load and packet loss. Use `--no-join-boost` or `--no-distant` on the host
+to switch off either policy for comparison.
 
 Relay reads the full prop range on the first accepted snapshot after
 joining or resuming. It then drains `fw_replica_poll_changed` to update
@@ -150,8 +164,10 @@ time between consecutive distinct updates. Both use server time, exclude
 initial discovery and cap at ten seconds. A resting prop can be current
 even when its last update is old. Use moving props for this comparison.
 `initial_sync_max_ms` reports the slowest client in each process from
-first publication to seeing all reported slots, measured in server ticks.
-It is -1 if any client still lacks a slot.
+the first usable player snapshot acknowledging input to seeing all prop
+slots, measured in server ticks. `join_max_ms` includes connection setup
+and measures wall time through that same completion point. Both are -1
+if any client still lacks a slot. The two maxima can be different players.
 
 For a paired accuracy comparison, add `--motion-report` to a benchmark.
 The host samples both display paths on its first client against actual
@@ -163,6 +179,22 @@ error in movement over one tick, including corrections when data arrives.
 `motion_cost` times sampling alone. Run without the report for CPU tests.
 
 ## Scale tests
+
+To compare the host policies on Linux, run from the repository root
+
+```sh
+make -C tests/network/arena all
+python3 tests/network/arena/compare.py build/network/arena/relay \
+    --variants baseline boost distant both --cases 24 256 512 1024 --repeat 2
+```
+
+Use `--cases join100` to add 100 ms round-trip delay, jitter and 2% loss
+from connection start on the eight remote clients with 1,024 moving props.
+The CSV splits host traffic into startup and subsequent per-player rates.
+Startup covers the first second or until all 16 players have joined,
+whichever is later. QUIC counters refresh every 100 ms, so these are
+approximate averages. Late boosts and reconnects may extend into the
+second window. See [measured results](BENCHMARK.md).
 
 Run `make -C tests/network/arena test-reconnect` for a 16-second local
 match. The proxy drops traffic in both directions for eight clients

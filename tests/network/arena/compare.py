@@ -3,14 +3,21 @@
 
     python3 tests/network/arena/compare.py old/relay new/relay --repeat 2
     python3 tests/network/arena/compare.py new/relay --cases 1024 delay100
+    python3 tests/network/arena/compare.py new/relay --variants baseline boost distant both --cases 512 1024
 
 Each match runs a server and eight clients in one process, eight more in
 another. Delay cases route only the second process through a UDP proxy.
 Each direction adds half the target RTT with independent ±4 ms jitter,
 dropping 2% of datagrams at random after the first second. The optional
+join100 case applies 100 ms RTT and 2% loss from startup with 1,024 props.
+join_max_ms includes connection setup through complete prop coverage.
+sync_max_ms starts at the first usable focus snapshot. The optional
 outage case instead blocks both directions from 2 to 8 seconds of a
 16-second match and checks that all eight clients recover fresh state.
-Host QUIC rates are per player across all 16. Proxy rates are UDP payload
+Host QUIC rates are per player across all 16. Initial rates cover setup
+through the first second or until all players join, whichever is later.
+The remaining rates start there. QUIC counters refresh every 100 ms, so
+initial rates are approximate averages. Proxy rates are UDP payload
 bytes entering the proxy per delayed player, before drops. Both proxy and
 process CPU measurements exclude the first two and last one seconds.
 100% CPU means one core. updates_s averages each process's first client.
@@ -40,19 +47,26 @@ import play
 
 IP = "127.0.0.1"
 CASES = ("24", "256", "512", "1024", "delay30", "delay100", "motion512", "motion1024")
-COLUMNS = ("down_Bps", "up_Bps", "updates_s", "near_gap_ms", "far_gap_ms", "server_p95_ms",
-           "host_cpu_pct", "join_cpu_pct", "proxy_down_Bps", "proxy_up_Bps", "predicted_us",
-           "predicted_near_p95_mm", "resumed", "ready")
+VARIANTS = {
+    "baseline": ("--no-join-boost", "--no-distant"),
+    "boost": ("--no-distant",),
+    "distant": ("--no-join-boost",),
+    "both": (),
+}
+COLUMNS = ("initial_down_Bps", "initial_up_Bps", "down_Bps", "up_Bps", "sync_max_ms",
+           "updates_s", "near_gap_ms", "far_gap_ms", "server_p95_ms", "host_cpu_pct", "join_cpu_pct",
+           "proxy_down_Bps", "proxy_up_Bps", "predicted_us", "predicted_near_p95_mm", "resumed", "ready")
 
 
 class Proxy:
     """Give each joining client a distinct upstream source port."""
 
-    def __init__(self, stack, port, rtt, seed):
+    def __init__(self, stack, port, rtt, seed, loss_start=1):
         self.stack = stack
         self.server = (IP, port)
         self.front = self.bind(port + 1)
         self.rtt = rtt
+        self.loss_start = loss_start
         self.rng = random.Random(seed)
         self.upstream = {}
         self.clients = {}
@@ -85,7 +99,7 @@ class Proxy:
                 dest, target, direction = self.front, self.clients[sock], "down"
             elapsed = now - start
             if self.rtt:
-                drop = elapsed > 1 and self.rng.random() < .02
+                drop = elapsed > self.loss_start and self.rng.random() < .02
             else:
                 drop = 2 <= elapsed < 8
             if 2 <= elapsed < seconds - 1:
@@ -148,14 +162,25 @@ def parse(logs, case):
     host, join = logs
     traffic = values(host, "traffic ")
     server = values(host, "server_ms ")
+    coverage = [values(log, "freshness initial_") for log in logs]
+    durations = [float(c["initial_sync_max_ms"]) for c in coverage]
+    if min(durations) < 0:
+        raise RuntimeError("At least one client never received the initial world")
     row = {
         "down_Bps": float(traffic["down_Bps_per_peer"]),
         "up_Bps": float(traffic["up_Bps_per_peer"]),
         "server_p95_ms": float(server["p95"]),
         "server_p99_ms": float(server["p99"]),
         "overruns": int(server["over"]),
-        "sync_max_ms": max(float(values(log, "freshness initial_")["initial_sync_max_ms"]) for log in logs),
+        "sync_max_ms": max(durations),
     }
+    # Older builds discard the warmup window.
+    joins = [float(c["join_max_ms"]) for c in coverage if "join_max_ms" in c]
+    row["join_max_ms"] = max(joins) if len(joins) == len(coverage) else None
+    row["startup_server_p95_ms"] = (float(values(host, "startup_server_ms ")["p95"])
+                                    if any(line.startswith("startup_server_ms ") for line in host) else None)
+    for field in ("initial_seconds", "initial_down_Bps_per_peer", "initial_up_Bps_per_peer"):
+        row[field.removesuffix("_per_peer")] = float(traffic[field]) if field in traffic else None
     delivery = values(host, "delivery ") if any(line.startswith("delivery ") for line in host) else {}
     for field in ("peers", "accepted", "rejected", "superseded", "handed_off", "confirmed",
                   "expired", "unmatched", "outstanding", "oldest_ticks", "shots", "fallback"):
@@ -167,7 +192,8 @@ def parse(logs, case):
         for group in ("near", "far"):
             group_stats = values(log, f"freshness group={group} ")
             row[f"{label}_{group}_gap_ms"] = float(group_stats["p95_gap_ms"])
-    for field in ("updates_s", "near_gap_ms", "far_gap_ms"):
+            row[f"{label}_{group}_updates_s"] = float(group_stats["updates_per_prop_s"])
+    for field in ("updates_s", "near_gap_ms", "far_gap_ms", "near_updates_s", "far_updates_s"):
         row[field] = mean(row[f"{side}_{field}"] for side in ("host", "join"))
     # Older builds only print server_ms. Leave absent per-stage timings blank.
     for stage, sides in (("publish", [host]), ("read", logs), ("decode", logs)):
@@ -192,11 +218,17 @@ def parse(logs, case):
     return row
 
 
-def trial(binary, case, port, seconds, seed, private, folder):
+def trial(binary, case, port, seconds, seed, private, folder, host_flags=()):
     rtt = int(case[5:]) if case.startswith("delay") else 0
     motion = case.startswith("motion")
+    if case == "join100":
+        rtt = 100
+        props = "1024"
+    elif rtt or case == "outage":
+        props = "256"
+    else:
+        props = case.removeprefix("motion")
     proxied = rtt > 0 or case == "outage"
-    props = "256" if proxied else case.removeprefix("motion")
     token = secrets.token_hex(8)
     logs = [folder / "host.log", folder / "join.log"]
 
@@ -206,7 +238,7 @@ def trial(binary, case, port, seconds, seed, private, folder):
                 token, "--cert", private / "cert.pem", "--headless", "--auto", "--seconds", str(seconds),
                 "--props", props]
         if not lane:
-            args.extend(["--key", private / "key.pem"])
+            args.extend(["--key", private / "key.pem", *host_flags])
         if motion:
             args.append("--motion-report")
         with logs[lane].open("w") as log:
@@ -217,7 +249,7 @@ def trial(binary, case, port, seconds, seed, private, folder):
         return proc
 
     with ExitStack() as stack:
-        proxy = Proxy(stack, port, rtt, seed) if proxied else None
+        proxy = Proxy(stack, port, rtt, seed, 0 if case == "join100" else 1) if proxied else None
         host = launch(0)
         deadline = time.monotonic() + 5
         while "hosting " not in logs[0].read_text():
@@ -238,12 +270,15 @@ def main():
     parser.add_argument("binaries", nargs="+", type=Path)
     parser.add_argument("--out", type=Path, help="fresh output directory for summary.csv and raw logs")
     parser.add_argument("--seconds", type=int, default=8)
-    parser.add_argument("--repeat", type=int, default=1, help="reverse binary order on alternate runs")
-    parser.add_argument("--cases", nargs="+", choices=(*CASES, "outage"), default=CASES,
-                        help="default: all except outage")
+    parser.add_argument("--repeat", type=int, default=1, help="reverse binary and variant order on alternate runs")
+    parser.add_argument("--variants", nargs="+", choices=VARIANTS,
+                        help="compare host settings for join boost and distant scheduling (omit for older builds)")
+    parser.add_argument("--cases", nargs="+", choices=(*CASES, "outage", "join100"), default=CASES,
+                        help="default: all except outage and join100")
     parser.add_argument("--port", type=int, default=24510, help="first UDP port, reserving two per match")
     args = parser.parse_args()
-    count = args.repeat * len(args.cases) * len(args.binaries)
+    builds = list(itertools.product(args.binaries, args.variants or [None]))
+    count = args.repeat * len(args.cases) * len(builds)
     if args.seconds < 5 or args.repeat < 1 or args.port < 1 or args.port + 2 * count > 65536:
         parser.error("need at least 5 seconds, one repeat and a valid UDP port range")
     if not Path("/proc/self/stat").is_file():
@@ -263,16 +298,18 @@ def main():
         writer = None
         print("match", *COLUMNS)
         for rep in range(args.repeat):
+            order = builds[::-1] if rep % 2 else builds
             for case in args.cases:
                 seconds = 16 if case == "outage" else args.seconds
-                binaries = args.binaries[::-1] if rep % 2 else args.binaries
-                for binary in binaries:
-                    folder = args.out / f"{port}-{binary.name}-{case}"
+                for binary, variant in order:
+                    suffix = f"-{variant}" if variant else ""
+                    folder = args.out / f"{port}-{binary.name}{suffix}-{case}"
                     folder.mkdir()
-                    row = dict(binary=str(binary), case=case, repeat=rep + 1, port=port, seconds=seconds,
-                               resumed=None, ready=None)
+                    row = dict(binary=str(binary), variant=variant, case=case, repeat=rep + 1, port=port,
+                               seconds=seconds, resumed=None, ready=None)
                     try:
-                        row.update(trial(binary.resolve(), case, port, seconds, 513 + rep, Path(tmp), folder))
+                        row.update(trial(binary.resolve(), case, port, seconds, 513 + rep, Path(tmp), folder,
+                                         VARIANTS[variant] if variant else ()))
                     except (RuntimeError, KeyError, OSError) as exc:
                         raise SystemExit(f"{exc}, see {folder}") from exc
                     if writer is None:

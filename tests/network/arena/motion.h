@@ -14,7 +14,7 @@ struct LocalMotion
    {
       uint32_t tick, ack;
    };
-   Stamp recent[holdTicks / snapshotTicks + 1]{};
+   Stamp recent[holdTicks + 1]{};  // A joining client can receive a sample every tick.
    unsigned head = 0;
    V prediction{}, step{}, error{};
    double stepped = 0, corrected = 0;
@@ -91,7 +91,7 @@ struct LocalMotion
 // A gap beyond the host's hit history starts a new visual history too.
 struct RemoteMotion
 {
-   Frame frames[6]{};
+   Frame frames[FW_TICKS_MS(150) + 1]{};  // Retain the full window even at join cadence.
    unsigned head = 0, count = 0;
    double received = 0;
 

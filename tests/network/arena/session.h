@@ -25,6 +25,7 @@ struct Config
    std::string local, other, cert, privateKey;
    uint16_t port = 0;
    Priority priority = Priority::Adaptive;
+   bool joinBoost = true, distant = true;
    bool raw = false, lz4 = false, predict = true, motionReport = false;
    uint64_t key = 0;
    bool host = false, autoPlay = false, headless = false, watch = false, offscreen = false;
@@ -91,6 +92,9 @@ inline Connection connect(const Config &cfg, Role role, Lz4Report *report = null
    {
       options.radius = cfg.priority == Priority::RoundRobin ? 0 : NEARBY_RADIUS;
       options.adaptive = cfg.priority == Priority::Adaptive;
+      options.interval_ticks = snapshotTicks;
+      options.join_boost_ms = cfg.joinBoost ? 1000 : 0;
+      options.freshness_ms = cfg.distant && options.adaptive ? 1100 : 0;
    }
    else if (role == Role::Viewer && (cfg.predict || cfg.motionReport))
       options.prediction_ms = 100;
@@ -294,7 +298,7 @@ struct Server
             fw_net_send_event(net.get(), peers[i], bytes, sizeof(bytes));
          }
       }
-      if (!(s.tick % snapshotTicks))
+      if (relay_due(net.get(), s.tick))
       {
          double start = timing ? seconds() : 0;
          publish();
@@ -355,6 +359,7 @@ struct Client
    Frame state{}, incoming{};
    int id = 0, snapshots = 0, gaps = 0;
    uint32_t firstTick = 0, completeTick = 0;
+   double connectStart = 0, joinMs = 0;
    std::vector<uint64_t> ticks, previousTicks;
    uint64_t updates = 0, possible = 0;
    double lastSample = 0, propSeconds = 0;
@@ -386,6 +391,7 @@ struct Client
       id = lane;
       brain.rng = fw_rng_stream(149, id);
       brain.turn = angle(V{} - spawnPoints[id]);
+      connectStart = seconds();
       net = connect(cfg, id < 2 ? Role::Viewer : Role::Bot);
       ticks.resize(cfg.limit());
       incoming.props.limit = state.props.limit = int(cfg.limit());
@@ -434,7 +440,7 @@ struct Client
       bool sample = steady && lastSample;
       if (sample)
       {
-         possible += info.count * ((tick - state.tick) / snapshotTicks);
+         possible += info.count * (1 + (tick - 1) / snapshotTicks - state.tick / snapshotTicks);
          propSeconds += info.count * (now - lastSample);
       }
       lastSample = steady ? now : 0;
@@ -481,7 +487,10 @@ struct Client
          }
       }
       if (!completeTick && std::find(p.received.begin(), p.received.end(), Props::missing) == p.received.end())
+      {
          completeTick = s.tick;
+         joinMs = (now - connectStart) * 1000;
+      }
       // The local player must keep receiving corrections even if the
       // initial prop datagram was lost or the registry is still filling.
       return true;
@@ -495,7 +504,7 @@ struct Session
    View view{};
    Input controls{};
    bool held = false, running = true, allJoined = false;
-   Samples pings, confirmations, hitTimes, hostTime, decodeTime, readTime;
+   Samples pings, confirmations, hitTimes, startupTime, hostTime, decodeTime, readTime;
    Freshness freshness[2];
    MotionReport motionReport;
    uint32_t seq = 0, confirmed = 0;
@@ -577,7 +586,8 @@ struct Session
       cl.ready = true;
       cl.lastStateTime = seconds();
       if (!resumed)
-         cl.gaps += int((s.tick - cl.state.tick) / snapshotTicks) - 1;
+         // Only missing regular publications count. Extra join updates are optional.
+         cl.gaps += int((s.tick - 1) / snapshotTicks - cl.state.tick / snapshotTicks);
       cl.snapshots++;
       int id = cl.id;
       if (id < 2)
@@ -736,6 +746,8 @@ struct Session
          simulationDue += 1. / FW_TICK_RATE;
          if (now - simulationDue > .15)
             simulationDue = due + .25 / FW_TICK_RATE;
+         if (cfg.autoPlay && !measure)
+            startupTime.add(seconds() - before);
          if (cfg.autoPlay && server->online == N && seq > FW_TICK_RATE)
          {
             double elapsed = seconds() - before;
@@ -787,10 +799,13 @@ struct Session
          double elapsed = seconds() - measure;
          double tx = double(end.bytes_sent - baseline.bytes_sent) / elapsed;
          double rx = double(end.bytes_received - baseline.bytes_received) / elapsed;
+         double initial = measure - start;
          const char *policy = cfg.priority == Priority::Adaptive ? "adaptive" :
                               cfg.priority == Priority::Nearby ? "nearby" : "round-robin";
-         printf("traffic mode=%s seconds=%.3f down_Bps_per_peer=%.1f up_Bps_per_peer=%.1f server_Bps=%.1f policy=%s\n",
-                cfg.raw ? "raw" : "compact", elapsed, tx / N, rx / N, tx, policy);
+         printf("traffic mode=%s seconds=%.3f down_Bps_per_peer=%.1f up_Bps_per_peer=%.1f server_Bps=%.1f policy=%s"
+                " initial_seconds=%.3f initial_down_Bps_per_peer=%.1f initial_up_Bps_per_peer=%.1f\n",
+                cfg.raw ? "raw" : "compact", elapsed, tx / N, rx / N, tx, policy, initial,
+                baseline.bytes_sent / initial / N, baseline.bytes_received / initial / N);
          server->reportDelivery();
          if (cfg.motionReport)
             motionReport.report();
@@ -801,19 +816,26 @@ struct Session
       if (cfg.autoPlay)
       {
          uint32_t slowest = 0;
+         double slowestJoin = 0;
          if (server)
+         {
+            startupTime.report("startup_server");
             server->publishTime.report("publish");
+         }
          decodeTime.report("decode");
          readTime.report("read");
          unsigned resumed = 0, ready = 0;
          for (const auto &cl : clients)
          {
             slowest = std::max(slowest, cl.completeTick ? cl.completeTick - cl.firstTick : UINT32_MAX);
+            slowestJoin = std::max(slowestJoin, cl.joinMs);
             resumed += cl.rejoined;
             ready += cl.rejoined && cl.ready;
          }
          printf("recovery resumed=%u ready=%u\n", resumed, ready);
-         printf("freshness initial_sync_max_ms=%.1f\n", slowest == UINT32_MAX ? -1 : slowest * 1000. / FW_TICK_RATE);
+         printf("freshness initial_sync_max_ms=%.1f join_max_ms=%.1f\n",
+                slowest == UINT32_MAX ? -1 : slowest * 1000. / FW_TICK_RATE,
+                slowest == UINT32_MAX ? -1 : slowestJoin);
          freshness[1].report("near");
          freshness[0].report("far");
       }

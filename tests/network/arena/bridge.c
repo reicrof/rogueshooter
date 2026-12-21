@@ -43,12 +43,20 @@ bool relay_enable(fw_net_t *session, RelayOptions options)
                                      .priority_slots = FIRST_PROP,
                                      .nearby_radius = options.radius,
                                      .adaptive_priority = options.adaptive,
+                                     .interval_ticks = options.interval_ticks,
+                                     .join_boost_ms = options.join_boost_ms,
+                                     .freshness_ms = options.freshness_ms,
                                      .prediction_ms = options.prediction_ms,
                                      .position = actor_position,
                                      .compact_poses = options.compact,
                                      .observe_packet = options.report ? lz4_record : NULL,
                                      .user = options.report};
    return fw_replication_enable(session, &config);
+}
+
+bool relay_due(const fw_net_t *host, uint32_t tick)
+{
+   return fw_replication_due(host, tick);
 }
 
 double relay_render_tick(const fw_net_t *client)

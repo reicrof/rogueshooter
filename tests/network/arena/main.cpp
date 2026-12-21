@@ -129,7 +129,7 @@ try
    {
       fprintf(stderr, "usage: relay host|join 0|1 local-ip other-ip port session-hex --cert file [--key file] [--auto] [--headless] "
                       "[--seconds N] [--capture file.ppm] [--props COUNT] [--offscreen] [--raw-poses] [--lz4-report] "
-                      "[--round-robin|--fixed-radius] [--no-prediction] [--motion-report]\n");
+                      "[--round-robin|--fixed-radius] [--no-join-boost] [--no-distant] [--no-prediction] [--motion-report]\n");
       return 2;
    }
    Config c;
@@ -156,6 +156,10 @@ try
          c.priority = Priority::RoundRobin;
       else if (opt == "--fixed-radius")
          c.priority = Priority::Nearby;
+      else if (opt == "--no-join-boost")
+         c.joinBoost = false;
+      else if (opt == "--no-distant")
+         c.distant = false;
       else if (opt == "--no-prediction")
          c.predict = false;
       else if (opt == "--motion-report")

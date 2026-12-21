@@ -75,6 +75,7 @@ extern "C"
       net->prediction = options.prediction_ms;
       return true;
    }
+   bool relay_due(const fw_net_t *, uint32_t tick) { return tick % snapshotTicks == 0; }
    RelayRegistry *relay_create(unsigned) { return new RelayRegistry; }
    void relay_destroy(RelayRegistry *registry) { delete registry; }
    bool relay_focus(RelayRegistry *, fw_net_t *host, fw_peer_t, unsigned index, uint32_t ack)
@@ -522,6 +523,15 @@ static void changedProps()
    assert(!cl.ready && cl.state.props.present(0) && cl.state.props.generation(3) == 2);
    check(INITIAL_PROPS);
    check(0);
+   // An extra snapshot between regular ticks never subtracts from the
+   // loss count. Crossing the next regular boundary without it counts once.
+   int gaps = cl.gaps;
+   ++host.tick;
+   session.receive(cl);
+   assert(cl.gaps == gaps && cl.possible == possible + INITIAL_PROPS);
+   host.tick += snapshotTicks;
+   session.receive(cl);
+   assert(cl.gaps == gaps + 1 && cl.possible == possible + 3 * INITIAL_PROPS);
 }
 
 int main()

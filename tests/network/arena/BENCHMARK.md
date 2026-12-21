@@ -1,5 +1,112 @@
 # Relay network benchmark
 
+## Join boost and distant updates
+
+**With 1,024 continuously moving props, the slowest of 16 clients saw every
+prop in 867 ms after its first usable snapshot, down from 2,317 ms.** The
+p95 gap between distant updates dropped from 2,533 to 1,192 ms. Both
+policies run on the server and keep the version 2 wire format.
+
+One Linux Ryzen 5 3600X ran a release host plus eight local clients in
+one process and eight more clients in a second process. Each row averages
+two eight-second matches in opposite order. All cases used the same binary,
+compact poses, a six-metre radius and up to 1,024 bytes of state per peer
+per publication. The 24-prop match allows new balls and resting objects.
+Larger cases keep every prop moving.
+
+* **Baseline** uses the previous adaptive weights and 30 Hz publication.
+* **Boost** adds a single pass over unsent slots on spare simulation ticks
+  for the first second after join or resume. Player and roster go first.
+* **Distant** uses a 1,100 ms soft freshness target. The weight for a
+  waiting update increases quadratically. A missing first receipt gets
+  faster retries. All updates share the regular packet budget.
+* **Both** is Relay's default. All four variants simulate at 60 Hz.
+
+### Coverage and update frequency
+
+Sync measures server time from the first usable snapshot acknowledging
+input until the client sees all props. Join measures wall time from starting
+the connection through the same completion point. Each is the slowest
+client in a match. Gap columns average the two processes' p95 intervals
+between distinct updates after warmup. Near means within six metres of
+the player. Rates count updates per known prop per second in each group.
+
+| Props and policy | Sync ms | Join ms | Near gap ms | Far gap ms | Near updates/s | Far updates/s |
+|---|---:|---:|---:|---:|---:|---:|
+| 24 baseline | 33 | 79 | 33 | 33 | 7.71 | 11.08 |
+| 24 both | 17 | 58 | 33 | 33 | 7.23 | 10.75 |
+| 256 baseline | 500 | 546 | 33 | 233 | 29.71 | 6.55 |
+| 256 both | 183 | 225 | 33 | 200 | 29.73 | 6.59 |
+| 512 baseline | 1,100 | 1,144 | 33 | 817 | 29.79 | 2.36 |
+| 512 both | 417 | 461 | 33 | 650 | 29.66 | 2.41 |
+| 1024 baseline | 2,317 | 2,361 | 100 | 2,533 | 20.46 | 0.68 |
+| 1024 boost | 883 | 925 | 67 | 2,483 | 23.18 | 0.71 |
+| 1024 distant | 2,133 | 2,178 | 142 | 1,292 | 13.44 | 1.12 |
+| 1024 both | 867 | 914 | 92 | 1,192 | 15.29 | 1.17 |
+
+The trade-off is most visible at 1,024 props. Nearby objects still had
+similar p95 gaps with both policies enabled, but their average update
+rate fell from 20.46 to 15.29 per second. Distant objects received about
+71% more updates. The target is a scheduling preference. Even with the
+improvement, some poses exceed Relay's 150 ms shot history.
+
+### Traffic and cost
+
+Host QUIC bytes per second per player exclude UDP and IP framing. Startup
+includes connection setup through the first second or until all 16 players
+join, whichever is later. Counters refresh about every 100 ms. Subsequent
+rates can include some startup traffic. Server timings cover simulation
+and publication. Publish measures staging and scheduling all 16 clients
+on publication ticks after warmup.
+
+| Props and policy | Startup down B/s | Later down B/s | Later up B/s | Startup server p95 ms | Later server p95 ms | Publish p95 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 24 baseline | 19,797 | 16,918 | 8,721 | 0.32 | 0.26 | 0.13 |
+| 24 both | 20,113 | 17,017 | 8,794 | 0.32 | 0.28 | 0.13 |
+| 256 baseline | 38,975 | 35,814 | 9,155 | 0.88 | 1.04 | 0.40 |
+| 256 both | 44,934 | 35,973 | 8,851 | 0.97 | 1.07 | 0.43 |
+| 512 baseline | 38,918 | 35,989 | 8,832 | 1.79 | 2.17 | 0.61 |
+| 512 both | 52,438 | 35,879 | 8,897 | 2.10 | 2.07 | 0.62 |
+| 1024 baseline | 38,084 | 35,834 | 9,082 | 5.01 | 5.30 | 1.04 |
+| 1024 boost | 66,303 | 35,857 | 8,744 | 5.17 | 5.38 | 1.04 |
+| 1024 distant | 37,774 | 36,192 | 9,123 | 5.20 | 5.38 | 1.11 |
+| 1024 both | 66,375 | 36,101 | 8,877 | 5.51 | 5.71 | 1.10 |
+
+With 1,024 props, budget about 28 KB more downstream per player during
+the first second. Subsequent download changed by less than 1%. After
+warmup, publication cost rose by about 0.06 ms at p95. Short runs can also
+reflect CPU scheduling and changes to bot behavior. Across the 26 matches,
+no measured server step after warmup exceeded the 16.67 ms tick budget.
+
+### Delay and loss from startup
+
+For the two rows below, the second process's eight clients went through
+a local proxy with 100 ms added round-trip time, ±4 ms independent jitter
+per direction, and 2% random loss starting at connection setup. Each row
+averages three seven-second matches with 1,024 moving props. The slowest
+full join improved by 40%. Gaps include both processes.
+
+| Policy | Sync ms | Join ms | Near gap ms | Far gap ms | Near updates/s | Far updates/s |
+|---|---:|---:|---:|---:|---:|---:|
+| baseline | 2,711 | 3,450 | 111 | 2,572 | 18.68 | 0.65 |
+| both | 1,167 | 2,069 | 106 | 1,289 | 14.38 | 1.08 |
+
+Eight clients from the previous version 2 build joined the new host
+alongside eight updated clients and received all 1,024 moving props.
+The older client assumes exactly two ticks between snapshots, so its
+`gaps` diagnostic went negative during the boost. The new client counts
+only missed regular updates. In a separate 256-prop match, all eight
+clients behind the proxy resumed with fresh state after a six-second outage.
+
+Run from the repository root after building Relay. Each command writes a
+CSV and the raw logs into a new comparison directory.
+
+```sh
+python3 tests/network/arena/compare.py build/network/arena/relay --variants baseline boost distant both --cases 1024 --repeat 2
+python3 tests/network/arena/compare.py build/network/arena/relay --variants baseline both --cases 512 256 24 --repeat 2
+python3 tests/network/arena/compare.py build/network/arena/relay --variants baseline both --cases join100 --seconds 7 --repeat 3
+```
+
 ## Replication and input delivery, wire version 2
 
 The original Relay used RogueShooter `930a573` and Fieldwork `e6551cd`.

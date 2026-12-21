@@ -35,11 +35,13 @@ typedef struct RelayRegistry RelayRegistry;
 typedef struct RelayOptions
 {
    unsigned limit, prediction_ms;
+   unsigned interval_ticks, join_boost_ms, freshness_ms;
    float radius;
    bool compact, adaptive;
    Lz4Report *report;
 } RelayOptions;
 bool relay_enable(fw_net_t *session, RelayOptions options);
+bool relay_due(const fw_net_t *host, uint32_t tick);
 double relay_render_tick(const fw_net_t *client);
 RelayRegistry *relay_create(unsigned limit);
 void relay_destroy(RelayRegistry *registry);

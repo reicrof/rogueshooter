@@ -417,6 +417,17 @@ static void remoteMotion()
    frame.tick += 60;
    remote.push(frame, 6);
    assert(remote.count == 1 && remote.latest().tick == frame.tick);
+   // At the boost rate, a 125 ms playout delay still needs both samples.
+   for (unsigned i = 0; i <= FW_TICKS_MS(150); ++i)
+   {
+      ++frame.tick;
+      player.pos.x = i * .1f;
+      remote.push(frame, 6 + (i + 1.) / FW_TICK_RATE);
+   }
+   double lag = .125 * FW_TICK_RATE;
+   Actor delayed = player;
+   remote.sample(1, frame.tick - lag, delayed);
+   assert(fabs(delayed.pos.x - (player.pos.x - .1 * lag)) < .0001);
 }
 int main()
 {
