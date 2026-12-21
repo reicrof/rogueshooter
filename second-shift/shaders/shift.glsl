@@ -93,7 +93,7 @@ vec3 shiftPaint(vec3 base,vec3 n,vec3 v,float vis,vec2 uv,out bool emit) {
     if(district<1.5 && p.y>1.86 && p.y<2.84 && p.x<0.) {
         vec2 mast=y<5. ? vec2(-2.17,-.32) : y<30. ? vec2(-3.486,17.344) : vec2(-4.27,65.47);
         float clearAt=y<5. ? 2. : y<30. ? 3. : 4.;
-        if(env.atmosphereTint.z>=clearAt && abs(p.x-mast.x)<.126 && abs(y-mast.y+.218)<.014) {
+        if(printSettings(env.atmosphereTint.z).signal>=clearAt && abs(p.x-mast.x)<.126 && abs(y-mast.y+.218)<.014) {
             if(emit && base.g<.65) { c=ink; emit=false; }
             if(p.y<2.125 && metal>.45 && metal<.55) { c=vec3(.37,1.,.77); emit=true; }
         }

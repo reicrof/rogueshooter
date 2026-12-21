@@ -33,6 +33,6 @@ void main() {
     bool emit;
     vec3 color=shiftPaint(base,N,V,visibility,tex,emit);
     // Paper UVs move with the geometry, including the train and Inspectors.
-    color+=surfaceGrain(tex,depth)*(emit ? .35 : 1.);
+    color+=surfaceGrain(tex,depth,printSettings(env.atmosphereTint.z))*(emit ? .35 : 1.);
     pixel=vec4(color,emit ? -depth : depth);
 }

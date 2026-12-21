@@ -17,7 +17,10 @@ void main() {
     // is no wrap seam at the horizon or pinching at the poles.
     float span=max(length(dFdx(ray)),length(dFdy(ray)));
     vec3 axis=ray*ray;
-    vec3 tooth=vec3(paperNoise(ray.yz,span),paperNoise(ray.zx,span),paperNoise(ray.xy,span));
-    sky+=.092*dot(normalize(axis*axis),tooth);
+    PrintSettings print=printSettings(screen.tint.z);
+    vec3 tooth=vec3(paperNoise(ray.yz,span,print.grainPixels),
+                    paperNoise(ray.zx,span,print.grainPixels),
+                    paperNoise(ray.xy,span,print.grainPixels));
+    sky+=.092*dot(normalize(axis*axis),tooth)*print.intensity;
     color=screen.tint.x<.1 ? vec4(screen.tint.rgb,1.) : vec4(sky,600.);
 }

@@ -145,9 +145,12 @@ static bool equip(Shift *s)
    return wk_equip(&s->gun, "forge", (wk_levels_t){{2, 2, 3, 2}});
 }
 
+const PrintGrain grain_defaults = {.value = {92, 100, 38}};
+
 static bool start(fw_game_t *game)
 {
    Shift *s = game->state;
+   s->grain = grain_defaults;
    if (!relay_module.init(game) || !equip(s))
       return false;
    const fw_part_library_t *actors = fw_renderer_load_parts(game->renderer, "assets/shift-actors.glb");
@@ -203,6 +206,18 @@ static void update(fw_game_t *game, bool paused)
    }
 }
 
+// The private sky and lighting shaders share one atmosphere triplet. Its
+// third float can represent these 24 integer bits exactly. See paper.glsl.
+static float print_settings(const PrintGrain *grain, const RelayEncounter *e)
+{
+   unsigned signal = e->run.phase == EXTRACTION || e->run.phase == ESCAPED ? 3
+                     : e->run.upgrade                                      ? 2
+                     : !e->level.start->living                             ? 1
+                                                                           : 0;
+   return (float)(grain->value[GRAIN_SIZE] | (grain->value[GRAIN_INTENSITY] << 8) |
+                  (grain->value[GRAIN_FALLOFF] << 16) | (signal << 22));
+}
+
 static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
 {
    const Shift *s = ctx->state;
@@ -212,14 +227,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    fw_environment_t *sky = fw_alloc_push_struct(ctx->frame, fw_environment_t);
    *sky = (fw_environment_t){
        .ambient = {.32f, .29f, .44f},
-       // The private shaders read the clock and the last cleared signal.
-       .atmosphere_tint =
-           {1 + s->scenery.district,
-            t,
-            e->run.phase == EXTRACTION || e->run.phase == ESCAPED ? 4
-            : e->run.upgrade                                      ? 3
-            : !e->level.start->living                             ? 2
-                                                                  : 1},
+       .atmosphere_tint = {1 + s->scenery.district, t, print_settings(&s->grain, e)},
        .sun = {
            .type = FW_LIGHT_SUN,
            .direction = {.72f, -.87f, .48f},

@@ -8,6 +8,7 @@ typedef struct
    fw_nav_agent_t *walker;
    unsigned frame, step, detour;
    bool gallery, walking, shooting, tour, services, record, collider_overlay;
+   uint64_t grain_default, grain_previous;
    fw_post_shader_t copy;
    unsigned capture_target;
 } Run;
@@ -880,6 +881,100 @@ static void flight_check(fw_game_t *g, fw_frame_info_t info)
    }
 }
 
+static void point_slider(const Station *s, Uint32 type, float x, float y)
+{
+   SDL_Event ev = {.type = type};
+   float scale = s->shift.relay.hud.scale;
+   if (type == SDL_EVENT_MOUSE_MOTION)
+   {
+      ev.motion.x = x * scale;
+      ev.motion.y = y * scale;
+      ev.motion.xrel = 45;
+   }
+   else
+   {
+      ev.button.x = x * scale;
+      ev.button.y = y * scale;
+      ev.button.button = SDL_BUTTON_LEFT;
+      ev.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+   }
+   CHECK(SDL_PushEvent(&ev));
+}
+
+// Hold the camera, simulation and clock still. GPU readback precedes the
+// HUD, so changing only a label cannot satisfy these comparisons.
+static void grain_check(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Station *s = &test->station;
+   unsigned *v = s->shift.grain.value;
+   unsigned frame = test->frame++;
+   if (frame == 1)
+   {
+      press(SDL_SCANCODE_F1);
+      press(SDL_SCANCODE_G);
+   }
+   if (frame < 4)
+      return;
+   uint64_t image = readback(g->renderer, info, test->capture_target, NULL);
+   if (frame <= 10)
+      CHECK(s->lab.tuning && !fw_window_captured(g->window) && !s->shift.relay.encounter->run.pending_shot);
+   switch (frame)
+   {
+      case 4:
+         test->grain_default = image;
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_DOWN, 178, 112);
+         break;
+      case 5:
+         CHECK(v[GRAIN_SIZE] == 145 && image != test->grain_previous);
+         point_slider(s, SDL_EVENT_MOUSE_MOTION, 390, 165);
+         break;
+      case 6:
+         CHECK(v[GRAIN_SIZE] == 250 && image != test->grain_previous);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_UP, 390, 165);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_DOWN, 48, 176);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_UP, 48, 176);
+         break;
+      case 7:
+         CHECK(!v[GRAIN_INTENSITY] && image != test->grain_previous);
+         press(SDL_SCANCODE_BACKSPACE);
+         break;
+      case 8:
+         CHECK(image == test->grain_default);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_DOWN, 48, 240);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_UP, 48, 240);
+         break;
+      case 9:
+         CHECK(v[GRAIN_FALLOFF] == 3 && image != test->grain_default);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_DOWN, 88, 305);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_UP, 88, 305);
+         break;
+      case 10:
+         CHECK(image == test->grain_default);
+         press(SDL_SCANCODE_UP);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_G);
+         break;
+      case 11:
+         CHECK(!s->lab.tuning && fw_window_captured(g->window) && v[GRAIN_INTENSITY] == 101);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 12:
+         CHECK(s->lab.map == 1 && v[GRAIN_INTENSITY] == 101);
+         press(SDL_SCANCODE_G);
+         press(SDL_SCANCODE_F1);
+         break;
+      case 13:
+         CHECK(!s->lab.active && fw_window_captured(g->window) && v[GRAIN_INTENSITY] == 101);
+         puts("PASS  Live grain sliders, drag limits, shader changes, defaults, map switch and F1 return");
+         fw_game_exit(g, 0);
+         break;
+   }
+   test->grain_previous = image;
+}
+
 static void shed_check(fw_game_t *g, fw_frame_info_t info)
 {
    Run *test = g->state;
@@ -1503,6 +1598,15 @@ int main(int argc, char **argv)
       cfg.height = 540;
       m.camera = relay_camera;
       m.presented = showcase;
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--grain"))
+   {
+      cfg.width = 960;
+      cfg.height = 540;
+      m.camera = relay_camera;
+      m.fixed_update = NULL;
+      m.physics_tick = NULL;
+      m.presented = grain_check;
    }
    else if (argc > 1 && !strcmp(argv[1], "--shed"))
    {

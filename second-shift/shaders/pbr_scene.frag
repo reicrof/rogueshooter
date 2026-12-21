@@ -27,6 +27,6 @@ void main(){
         c=mix(vec3(.627,.241,.221),mix(vec3(.97,.76,.47),vec3(.214,.15,.219),hazard),band);
         c*=.763+.21*key-.16*seam+.14*fibre(panel*vec2(14.,2.));
     }
-    c+=surfaceGrain(tex,depth)*(glow ? .35 : 1.);
+    c+=surfaceGrain(tex,depth,printSettings(env.atmosphereTint.z))*(glow ? .35 : 1.);
     pixel=vec4(c,glow ? -depth : depth);
 }

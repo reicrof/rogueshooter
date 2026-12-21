@@ -122,6 +122,7 @@ static void restore(fw_game_t *g)
    RelayEncounter *e = s->shift.relay.encounter;
    ReturnPoint *p = &s->lab.saved;
    s->lab.active = false;
+   s->lab.tuning = false;
    s->pacified = false;
    s->shift.notice = NULL;
    if (p->rooms != e->level.room_count || p->wardens != e->level.warden_count)
@@ -368,20 +369,126 @@ static void apply(fw_game_t *g)
    }
 }
 
+static const struct
+{
+   const char *label;
+   int min, max;
+} sliders[GRAIN_COUNT] = {
+    [GRAIN_SIZE] = {"Grain size", 40, 250},
+    [GRAIN_INTENSITY] = {"Intensity", 0, 200},
+    [GRAIN_FALLOFF] = {"Depth falloff", 3, 63}};
+
+enum
+{
+   RESET_GRAIN = GRAIN_COUNT,
+   CLOSE_GRAIN,
+   GRAIN_WIDGETS
+};
+
+// Use the same canvas-space rectangles for drawing and hit testing.
+static void grain_layout(const Workshop *lab, fw_ui_rect_t boxes[GRAIN_WIDGETS])
+{
+   float y = lab->map ? 122 : 20;
+   for (int i = 0; i < GRAIN_COUNT; i++)
+      boxes[i] = (fw_ui_rect_t){41, y + 78 + i * 64, 274, 28};
+   boxes[RESET_GRAIN] = (fw_ui_rect_t){41, y + 271, 132, 34};
+   boxes[CLOSE_GRAIN] = (fw_ui_rect_t){183, y + 271, 132, 34};
+}
+
+static void tune(fw_game_t *g, bool enabled)
+{
+   Station *s = g->state;
+   if (!fw_window_capture(g->window, !enabled))
+   {
+      s->lab.notice = "Mouse capture failed";
+      return;
+   }
+   s->lab.hidden = false;
+   s->lab.tuning = enabled;
+   s->lab.sliders.pressed = -1;
+   s->shift.relay.encounter->run.pending_shot = false;
+}
+
+bool workshop_enter(fw_game_t *g, bool tuning)
+{
+   Station *s = g->state;
+   s->lab = (Workshop){0};
+   remember(g);
+   s->lab.choice[GUN] = s->arsenal.kit.slot;
+   if (!visit(g, 0))
+      return false;
+   if (tuning)
+      tune(g, true);
+   return !tuning || s->lab.tuning;
+}
+
+static void grain_event(fw_game_t *g, const fw_game_event_t *ev)
+{
+   Station *s = g->state;
+   fw_ui_nav_t *nav = &s->lab.sliders;
+   unsigned *value = s->shift.grain.value;
+   if (ev->type == FW_GAME_KEY_DOWN)
+   {
+      if (ev->key == FW_KEY_LEFT || ev->key == FW_KEY_RIGHT)
+      {
+         int i = nav->focus;
+         int step = (ev->key == FW_KEY_RIGHT ? 1 : -1) * (ev->shift ? 10 : 1);
+         int v = (int)value[i] + step;
+         value[i] = v < sliders[i].min ? sliders[i].min : v > sliders[i].max ? sliders[i].max : v;
+      }
+      else if (ev->key == FW_KEY_UP || ev->key == FW_KEY_DOWN)
+         fw_ui_focus_step(nav, GRAIN_COUNT, ev->key == FW_KEY_UP ? -1 : 1);
+      else if (!ev->repeat && ev->key == FW_KEY_BACKSPACE)
+         s->shift.grain = grain_defaults;
+      else if (!ev->repeat && (ev->key == FW_KEY_ESCAPE || ev->key == FW_KEY_TAB || ev->key == FW_KEY_RETURN))
+      {
+         tune(g, false);
+         s->lab.hidden = ev->key == FW_KEY_TAB;
+      }
+      return;
+   }
+   bool down = ev->type == FW_GAME_POINTER_DOWN && ev->button == 1;
+   bool up = ev->type == FW_GAME_POINTER_UP && ev->button == 1;
+   if (!down && !up && ev->type != FW_GAME_POINTER_MOVE)
+      return;
+   fw_ui_rect_t boxes[GRAIN_WIDGETS];
+   grain_layout(&s->lab, boxes);
+   fw_viewport_t viewport = fw_game_viewport(g);
+   fw_ui_canvas_t ui;
+   fw_ui_viewport(&ui, viewport.width, viewport.height);
+   float x = ev->x / ui.scale;
+   int hit = fw_ui_hit(boxes, GRAIN_WIDGETS, x, ev->y / ui.scale);
+   if (down)
+   {
+      nav->pressed = hit;
+      if (hit >= 0 && hit < GRAIN_COUNT)
+         nav->focus = hit;
+   }
+   int i = nav->pressed;
+   if (i >= 0 && i < GRAIN_COUNT)
+   {
+      float t = fw_ui_slider_fraction(boxes[i], x);
+      value[i] = sliders[i].min + lroundf(t * (sliders[i].max - sliders[i].min));
+   }
+   if (up && fw_ui_pointer_up(nav, hit))
+   {
+      if (hit == RESET_GRAIN)
+         s->shift.grain = grain_defaults;
+      if (hit == CLOSE_GRAIN)
+         tune(g, false);
+   }
+}
+
 bool workshop_event(fw_game_t *g, const fw_game_event_t *ev)
 {
-   if (ev->type != FW_GAME_KEY_DOWN || ev->repeat)
-      return false;
    Station *s = g->state;
    Workshop *lab = &s->lab;
-   if (ev->key == TEST_KEY)
+   bool pressed = ev->type == FW_GAME_KEY_DOWN && !ev->repeat;
+   if (pressed && ev->key == TEST_KEY)
    {
       if (!lab->active)
       {
-         *lab = (Workshop){0};
-         remember(g);
-         lab->choice[GUN] = s->arsenal.kit.slot;
-         if (!visit(g, 0))
+         if (!workshop_enter(g, false))
          {
             s->shift.notice = "Test shed unavailable";
             s->shift.notice_until = s->shift.relay.encounter->run.time.game_ticks + 180;
@@ -394,6 +501,28 @@ bool workshop_event(fw_game_t *g, const fw_game_event_t *ev)
       return true;
    }
    if (!lab->active || fw_game_paused(g))
+      return false;
+   if (pressed && ev->key == FW_KEY_G && ev->action < 0)
+   {
+      tune(g, !lab->tuning);
+      return true;
+   }
+   if (lab->tuning)
+   {
+      if (ev->type == FW_GAME_FOCUS_LOST)
+      {
+         lab->sliders.pressed = -1;
+         // The idle range can stay on screen while comparing settings
+         // with another window. Keep Relay's auto-pause in live encounters.
+         if (!lab->map && s->pacified && !s->shift.relay.encounter->run.room->living)
+            return true;
+         lab->tuning = false;
+         return false;
+      }
+      grain_event(g, ev);
+      return true;
+   }
+   if (!pressed)
       return false;
    if (ev->key == FW_KEY_TAB)
    {
@@ -451,6 +580,57 @@ bool workshop_score(fw_game_t *g, fw_vec3_t eye, fw_vec3_t dir)
    return true;
 }
 
+static void grain_overlay(Station *s)
+{
+   fw_ui_canvas_t *ui = &s->shift.relay.hud;
+   const fw_ui_nav_t *nav = &s->lab.sliders;
+   fw_ui_rect_t boxes[GRAIN_WIDGETS];
+   grain_layout(&s->lab, boxes);
+   const uint32_t ink = 0x231e30fb, cream = 0xfbead4ff, amber = 0xffc273ff, mint = 0x8ee0ceff;
+   float y = boxes[0].y - 78;
+   fw_ui_rounded_rect(ui, (fw_ui_rect_t){22, y, 312, 349}, 6, ink);
+   fw_ui_rect(ui, (fw_ui_rect_t){22, y, 4, 349}, mint);
+   fw_ui_text(ui, 42, y + 12, FW_UI_HEADING, 18, 1, amber, "PRINT GRAIN");
+   fw_ui_text(ui, 190, y + 15, FW_UI_BODY, 14, 0, cream, "F1   Return to run");
+   fw_ui_rect(ui, (fw_ui_rect_t){42, y + 43, 272, 1}, 0x55495eff);
+   ui->theme.track = 0x584e65ff;
+   ui->theme.thumb = cream;
+   for (int i = 0; i < GRAIN_COUNT; i++)
+   {
+      fw_ui_rect_t r = boxes[i];
+      int value = s->shift.grain.value[i];
+      float fraction = (float)(value - sliders[i].min) / (sliders[i].max - sliders[i].min);
+      char text[24];
+      if (i == GRAIN_SIZE)
+         snprintf(text, sizeof text, "%.2f px", value / 100.);
+      else
+         snprintf(text, sizeof text, i == GRAIN_INTENSITY ? "%d%%" : "%d m", value);
+      ui->theme.accent = i == nav->focus ? amber : mint;
+      fw_ui_text(ui, r.x, r.y - 22, FW_UI_BODY, 17, 0, cream, sliders[i].label);
+      fw_ui_text(
+          ui,
+          r.x + r.w - fw_ui_text_width(FW_UI_MONO, 16, 0, text),
+          r.y - 22,
+          FW_UI_MONO,
+          16,
+          0,
+          ui->theme.accent,
+          text);
+      fw_ui_slider(ui, r, fraction);
+   }
+   fw_ui_text(ui, 42, y + 239, FW_UI_BODY, 14, 0, 0xcebed6ff, "The fade ends at this distance.");
+   for (int i = RESET_GRAIN; i <= CLOSE_GRAIN; i++)
+   {
+      bool close = i == CLOSE_GRAIN;
+      fw_ui_rect_t r = boxes[i];
+      fw_ui_rounded_rect(ui, r, 4, nav->pressed == i ? amber : close ? mint : 0x493e56ff);
+      const char *label = close ? "G    Done" : "Reset defaults";
+      float pad = (r.w - fw_ui_text_width(FW_UI_HEADING, 15, 0, label)) * .5f;
+      fw_ui_text(ui, r.x + pad, r.y + 7, FW_UI_HEADING, 15, 0, close || nav->pressed == i ? ink : cream, label);
+   }
+   fw_ui_text(ui, 42, y + 316, FW_UI_BODY, 14, 0, cream, "Drag or use arrows     Shift for 10x");
+}
+
 void workshop_overlay(fw_game_t *g)
 {
    Station *s = g->state;
@@ -465,6 +645,11 @@ void workshop_overlay(fw_game_t *g)
    if (fw_game_paused(g))
    {
       fw_ui_text(ui, 24, 101, FW_UI_BODY, 17, 0, 0xffcd84ff, "F1    Return to run");
+      return;
+   }
+   if (lab->tuning)
+   {
+      grain_overlay(s);
       return;
    }
    unsigned ink = 0x231e30fb, cream = 0xfbead4ff, amber = 0xffc273ff, mint = 0x8ee0ceff;
@@ -482,8 +667,8 @@ void workshop_overlay(fw_game_t *g)
       fw_ui_text(ui, 34, y + 7, FW_UI_HEADING, 15, 0, amber, "Tab   Controls      F1   Return to run");
       return;
    }
-   fw_ui_rounded_rect(ui, (fw_ui_rect_t){x, y, 301, 312}, 5, ink);
-   fw_ui_rect(ui, (fw_ui_rect_t){x, y, 4, 312}, mint);
+   fw_ui_rounded_rect(ui, (fw_ui_rect_t){x, y, 301, 341}, 5, ink);
+   fw_ui_rect(ui, (fw_ui_rect_t){x, y, 4, 341}, mint);
    fw_ui_text(ui, x + 15, y + 9, FW_UI_HEADING, 19, 1, amber, "TEST SHED");
    fw_ui_text(ui, x + 151, y + 12, FW_UI_BODY, 15, 0, cream, "F1   Return to run");
    for (unsigned i = 0; i < ROWS; i++)
@@ -511,4 +696,5 @@ void workshop_overlay(fw_game_t *g)
    fw_ui_text(ui, x + 17, y + 246, FW_UI_BODY, 15, 0, cream, "Arrows   Choose      Enter   Apply");
    fw_ui_text(ui, x + 17, y + 268, FW_UI_BODY, 15, 0, cream, "Tab   Hide       1 - 8   Equip");
    fw_ui_text(ui, x + 17, y + 288, FW_UI_BODY, 14, 0, amber, lab->notice ? lab->notice : "Ready");
+   fw_ui_text(ui, x + 17, y + 312, FW_UI_HEADING, 15, 0, mint, "G    Grain sliders");
 }

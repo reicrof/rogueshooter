@@ -17,11 +17,25 @@ typedef struct
    fw_vec3_t phone, repair, track;
 } Scenery;
 
+enum
+{
+   GRAIN_SIZE,       // Hundredths of a pixel
+   GRAIN_INTENSITY,  // Percent
+   GRAIN_FALLOFF,    // Metres to the end of the fade
+   GRAIN_COUNT
+};
+typedef struct
+{
+   unsigned value[GRAIN_COUNT];
+} PrintGrain;
+extern const PrintGrain grain_defaults;
+
 typedef struct
 {
    // Relay owns the controller, map, sensors, combat, audio and menus.
    Relay relay;
    Scenery scenery;
+   PrintGrain grain;
    fw_post_shader_t print, smooth;
    const fw_part_t *electric, *coat, *boot;
    bool custom;  // The playable station supplies its own arsenal.

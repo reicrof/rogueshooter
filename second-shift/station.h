@@ -92,13 +92,15 @@ typedef struct
 typedef struct
 {
    ReturnPoint saved;
-   bool active, hidden;
+   bool active, hidden, tuning;
+   fw_ui_nav_t sliders;
    unsigned row, choice[6], map, formation;
    unsigned rings, bulls;
    float distance;
    const char *notice;
 } Workshop;
 
+bool workshop_enter(fw_game_t *g, bool tuning);
 bool workshop_event(fw_game_t *g, const fw_game_event_t *ev);
 bool workshop_score(fw_game_t *g, fw_vec3_t eye, fw_vec3_t dir);
 void workshop_overlay(fw_game_t *g);

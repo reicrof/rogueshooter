@@ -299,6 +299,8 @@ static void update(fw_game_t *g, bool paused)
       handling_tick(&s->arsenal.kit, r, velocity, grounded, r->shots != shots);
    }
    shift_module().fixed_update(g, paused);
+   if (!paused && fw_game_paused(g))
+      s->lab.tuning = false;
    if (paused)
       return;
 

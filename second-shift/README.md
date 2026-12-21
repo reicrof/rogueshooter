@@ -12,6 +12,7 @@ Unpack the Linux x86-64 archive into an empty directory and run `./second-shift`
 | Left mouse | Fire, hold for automatic fire |
 | Space | Jump |
 | F1 | Enter the test shed or resume your run |
+| G in the test shed | Open or close the live grain sliders |
 | 1 – 4 | Forge, shotgun, lever action, revolver |
 | 5 – 8 | Sidearm, Patrol, melee, throwable |
 | R during play | Reload the equipped weapon. Empty weapons reload automatically. |
@@ -74,6 +75,14 @@ Use **Up / Down** to select a row, **Left / Right** to choose a value, and **Ent
 | Minion AI | Switch between Watch and Chase. The Inspector uses its own pursuit logic. |
 
 The three backstops count individual projectile hits and centre hits, including each shotgun pellet. The distance is measured from the camera to the last target hit. Press **B** to inspect fragment colliders. Selecting a new test area or enemy resets health, temporary items, ammo and scores.
+
+Press **G** in any F1 test area to free the pointer and tune the print. Drag a slider, or use **Up / Down** to choose one and **Left / Right** to adjust it. Hold **Shift** for ten steps. **Reset defaults** or **Backspace** restores all three settings. **G** returns to aiming and **F1** returns to the saved run. Changes apply immediately across maps and last until you quit. Launch directly into this panel with `./second-shift --grain`.
+
+| Slider | Range | Default | Effect |
+| --- | --- | --- | --- |
+| Grain size | 0.40–2.50 px | 0.92 px | Sets the spacing on surfaces and sky. |
+| Intensity | 0–200% | 100% | Zero removes the print grain while preserving the material texture. |
+| Depth falloff | 3–63 m | 38 m | Sets where surface grain reaches its minimum contrast. The fade begins at 2 m. The sky is independent of depth. |
 
 Run `make -C second-shift shed` to rebuild just the test map. The keyboard regression runs as `./check --shed` from the build folder. The target `make -C second-shift showcase` records a short HUD-free gameplay clip.
 
@@ -141,7 +150,7 @@ Set `ROGUELIKE` and `PLANNER` on the districts command to override the project a
 
 ### Edit and verify
 
-- `grainPixels` in `shaders/paper.glsl` sets the target grain spacing for surfaces and sky. Smaller values give a finer print. The material shaders use the mesh UVs so the grain follows the paint. They blend two fixed scales based on the area covered by a pixel and fade the contrast from 2 to 38 metres of view depth. The sky uses view direction. Palette-only meshes and parts without UVs stay clean. Give new props a continuous UV patch per face to pick up the effect.
+- `grain_defaults` in `shift.c` sets the starting values in hundredths of a pixel, percent and metres. The material shaders use the mesh UVs so the grain follows the paint. `shaders/paper.glsl` blends two fixed scales based on the area covered by a pixel. The sky uses view direction. Palette-only meshes and parts without UVs stay clean. Give new props a continuous UV patch per face to pick up the effect. Run `./check --grain` from the build directory to verify all three controls against the rendered frames.
 - `shaders/grain.frag` handles the final ink, glow, vignette and muzzle flash. By then alpha holds outline and emission data. Apply depth-dependent texture before that resolve. To check motion, run `make -C second-shift district-tour`, open `examples/districts.mp4` and watch the ramp and the red shutter during the second Saltworks shot.
 - `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `make -C second-shift art` to regenerate the environment, actors, gloves and the sidearm, revolver, melee and throwable libraries. Save hand edits separately.
 - `assets/maps/second-shift.glb` contains the static level. The hidden box helpers are both collision and navigation inputs. The `relay_room` and `relay_kind` properties on empty nodes define encounters. `assets/shift-actors.glb` contains the moving train and the Inspector's coat and boots.
