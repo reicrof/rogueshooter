@@ -156,6 +156,12 @@ def parse(logs, case):
         "overruns": int(server["over"]),
         "sync_max_ms": max(float(values(log, "freshness initial_")["initial_sync_max_ms"]) for log in logs),
     }
+    delivery = values(host, "delivery ") if any(line.startswith("delivery ") for line in host) else {}
+    for field in ("peers", "accepted", "rejected", "superseded", "handed_off", "confirmed",
+                  "expired", "unmatched", "outstanding", "oldest_ticks", "shots", "fallback"):
+        row[field] = int(delivery[field]) if delivery else None
+    if delivery and row["accepted"] != row["confirmed"] + row["expired"] + row["outstanding"]:
+        raise RuntimeError("Inconsistent delivery counters")
     for label, log in zip(("host", "join"), logs):
         row[f"{label}_updates_s"] = float(values(log, "freshness prop_")["prop_updates_per_second"])
         for group in ("near", "far"):

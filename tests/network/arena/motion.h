@@ -87,39 +87,19 @@ struct LocalMotion
    }
 };
 
-// Sample a continuous server clock instead of restarting interpolation on
-// each packet. Keep one snapshot of headroom on a clean LAN. Following a
-// stall, build a bounded cushion gradually and shed it as the link recovers.
+// Store frames for interpolation at Fieldwork's presentation tick.
+// A gap beyond the host's hit history starts a new visual history too.
 struct RemoteMotion
 {
-   static constexpr double minDelay = snapshotTicks + .25, maxDelay = 7.5;
    Frame frames[6]{};
    unsigned head = 0, count = 0;
-   double received = 0, cursor = 0, rate = 1, delay = minDelay;
+   double received = 0;
 
    const Frame &latest() const { return frames[head]; }
-   double tick(double now) const
-   {
-      return std::min(double(latest().tick), cursor + std::max(0., now - received) * FW_TICK_RATE * rate);
-   }
    void push(const Frame &s, double now)
    {
-      if (!count || s.tick - latest().tick > FW_TICKS_MS(150))
-      {
+      if (count && s.tick - latest().tick > FW_TICKS_MS(150))
          count = 0;
-         cursor = s.tick;
-         rate = 1;
-         delay = minDelay;
-      }
-      else
-      {
-         double gap = (now - received) * FW_TICK_RATE;
-         cursor = tick(now);
-         // Keep the target within the host's 150 ms shot history. Release
-         // one millisecond per 100 ms and limit changes in playback speed.
-         delay = clamp(std::max(gap + .25, delay - gap * .01), minDelay, maxDelay);
-         rate = 1 + clamp((s.tick - delay - cursor) * .16, -.12, .12);
-      }
       received = now;
       head = (head + 1) % std::size(frames);
       frames[head] = s;

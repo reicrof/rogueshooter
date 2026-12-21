@@ -58,7 +58,7 @@ struct Input
 {
    uint32_t seq = 0, view = 0;
    float yaw = 0, pitch = 0, f = 0, r = 0;
-   bool fire = false, active = false;
+   bool fire = false, active = false, sync = false;
 };
 struct Actor
 {
@@ -229,6 +229,7 @@ struct World
 {
    fw_game_time_t clock{};
    Frame now{}, history[HISTORY]{};
+   uint64_t shotAttempts = 0, shotFallbacks = 0;
    uint32_t respawns[N]{}, shots[N]{}, hits[N]{};
    uint32_t lives[N]{}; // Survives seat reuse, independently of the scoreboard.
    PropPhysics physics;
@@ -354,7 +355,10 @@ struct World
       shots[id]++;
       // Rewind targets to the last rendered snapshot, capped at 150 ms.
       const Frame &past = history[c.view % HISTORY];
-      const Frame &view = (c.view && t - c.view <= 9 && past.tick == c.view) ? past : now;
+      bool historical = c.view && t - c.view <= FW_TICKS_MS(150) && past.tick == c.view;
+      ++shotAttempts;
+      shotFallbacks += !historical;
+      const Frame &view = historical ? past : now;
       V d = forward(c.yaw);
       ShotPath path = traceShot(a.pos, d, c.pitch, view.props);
       float limit = path.distance;

@@ -58,12 +58,7 @@ static void display(const Config &cfg, Session &session, Screen &screen)
       input.f = keys[SDL_SCANCODE_W] - keys[SDL_SCANCODE_S];
       input.r = keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A];
       input.fire = input.active && (click || held);
-      {
-         bool queued = session.controls.fire && input.active;
-         session.controls = input;
-         session.controls.fire |= queued;
-         session.held = held;
-      }
+      session.control(input, click, held);
       session.pump();
       double now = seconds();
       auto &me = v.remote.latest().a[cfg.lane];
@@ -101,7 +96,8 @@ static void display(const Config &cfg, Session &session, Screen &screen)
          frames = 0;
       }
       bool snap = !captured && !cfg.capture.empty() && now - start >= 1.2 && me.health && v.peers == N;
-      screen.draw(cfg, v, input, keys[SDL_SCANCODE_TAB], kick, bob, now, fps, snap, !cfg.offscreen);
+      double remoteTick = v.displayTick();
+      screen.draw(cfg, v, input, keys[SDL_SCANCODE_TAB], kick, bob, now, remoteTick, fps, snap, !cfg.offscreen);
       if (cfg.offscreen)
       {
          glFinish();
@@ -113,7 +109,7 @@ static void display(const Config &cfg, Session &session, Screen &screen)
          }
       }
       // The next input was aimed at the remote poses on this frame.
-      input.view = uint32_t(std::llround(v.remote.tick(now)));
+      session.presented(input, remoteTick);
       captured |= snap;
       nextFrame += 1. / (input.active ? 120 : 30);
       double delay = nextFrame - seconds();

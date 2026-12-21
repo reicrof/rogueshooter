@@ -10,6 +10,8 @@ struct fw_net_t
    std::vector<uint32_t> confirmations;
    fw_net_t *host = nullptr;
    bool reject = false;
+   fw_net_playout_t playout{};
+   unsigned prediction = 0;
    unsigned sends = 0;
    RelayActor owned{};
    uint32_t tick = 0, ack = 0;
@@ -29,9 +31,15 @@ struct RelayRegistry
 extern "C"
 {
    fw_net_t *fw_net_listen(const fw_net_config_t *) { return new fw_net_t; }
-   fw_net_t *fw_net_connect(const fw_net_config_t *) { return new fw_net_t; }
+   fw_net_t *fw_net_connect(const fw_net_config_t *cfg)
+   {
+      auto *net = new fw_net_t;
+      net->playout = cfg->playout;
+      return net;
+   }
    void fw_net_disconnect(fw_net_t *net) { delete net; }
    fw_net_stats_t fw_net_stats(const fw_net_t *, fw_peer_t) { return {}; }
+   double relay_render_tick(const fw_net_t *net) { return net->tick - .75; }
    void fw_net_update(fw_net_t *) {}
    bool fw_net_poll(fw_net_t *net, fw_net_message_t *m)
    {
@@ -62,7 +70,11 @@ extern "C"
       net->host->inbox.push_back(m);
       return true;
    }
-   bool relay_enable(fw_net_t *, RelayOptions) { return true; }
+   bool relay_enable(fw_net_t *net, RelayOptions options)
+   {
+      net->prediction = options.prediction_ms;
+      return true;
+   }
    RelayRegistry *relay_create(unsigned) { return new RelayRegistry; }
    void relay_destroy(RelayRegistry *registry) { delete registry; }
    bool relay_focus(RelayRegistry *, fw_net_t *host, fw_peer_t, unsigned index, uint32_t ack)
@@ -162,6 +174,7 @@ static void firing()
    input(s, 1, 0, c);
    advance(s);
    assert(a.shotSeq == 15 && b.health == 45 && a.yaw == 1 && a.pos.x > 0);
+   assert(s.world.shotAttempts == 1 && !s.world.shotFallbacks);
    advance(s, 8);
    assert(s.net->ack == 16 && s.net->owned.shot_seq == 15);
 
@@ -172,6 +185,7 @@ static void firing()
    input(s, 1, 0, c);
    advance(s, 13);
    assert(s.world.shots[0] == 2 && a.shot == 24);
+   assert(s.world.shotAttempts == 2 && s.world.shotFallbacks == 1);
    input(s, 1, 0, c);
    c.seq = 15;
    input(s, 1, 0, c);
@@ -228,9 +242,15 @@ static void reservation()
    c.seq = 3;
    c.fire = false;
    c.f = 0;
+   c.active = false;  // Stale image from before deployment.
+   c.sync = true;
+   c.yaw = 1;
    input(s, 1, 0, c);
    advance(s);
-   assert(a.life == life && a.health == 37 && !a.shield && !(a.pos - pos).len());
+   assert(a.active && a.yaw == .5f && a.life == life && a.health == 37 && !a.shield && !(a.pos - pos).len());
+   c.sync = false;
+   c.active = true;
+   c.yaw = .5f;
 
    // An opponent can still kill the reserved player. Resuming cannot
    // skip the respawn countdown or grant another shield.
@@ -310,10 +330,13 @@ static void replacement()
    event(s.net, FW_NET_LOST, 2);
    advance(s);
    event(s.net, FW_NET_RESUMED, 2);
+   c.seq = 3;
+   c.active = c.sync = true;  // Old image still showed a deployed player.
+   input(s, 2, 0, c);
    advance(s);
    assert(!a.active && !a.health && a.life == life);
-   c.seq = 3;
-   c.active = true;
+   c.seq = 4;
+   c.sync = false;
    input(s, 2, 0, c);
    advance(s);
    assert(a.life != life && !a.deaths);
@@ -336,6 +359,10 @@ static void clientLoss()
    Server &s = *session.server;
    Client &cl = session.clients[0];
    cl.net->host = s.net.get();
+   assert(cl.net->playout.max_ms == 125 && cl.net->prediction == 100);
+   for (auto &bot : session.clients)
+      if (bot.id >= 2)
+         assert(!bot.net->playout.min_ms && !bot.net->prediction);
    auto signal = [&](fw_net_kind_t kind)
    {
       event(s.net, kind);
@@ -380,6 +407,18 @@ static void clientLoss()
    advance(s, 2);
    session.receive(cl);
    assert(cl.ready && session.view.remote.count == 1 && !(local.prediction - pos).len());
+   assert(session.view.displayTick() == cl.net->tick - .75);
+   Input cursor{};
+   cursor.active = true;
+   session.control(cursor, false, true);
+   session.presented(cursor, 120.7);
+   assert(session.controls.view == 121 && session.held);
+   cursor.yaw = .25f;
+   session.control(cursor, true, true);
+   session.presented(cursor, 123);
+   cursor.yaw = .75f;
+   session.control(cursor, false, false);
+   assert(session.controls.fire && session.controls.view == 121 && session.controls.yaw == .25f);
 
    // Even without a LOST event, a stalled replica eventually freezes.
    cl.lastStateTime = seconds() - 1;

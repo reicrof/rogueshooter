@@ -51,6 +51,11 @@ bool relay_enable(fw_net_t *session, RelayOptions options)
    return fw_replication_enable(session, &config);
 }
 
+double relay_render_tick(const fw_net_t *client)
+{
+   return fw_replication_render_tick(client);
+}
+
 struct RelayRegistry
 {
    fw_alloc_t *arena;

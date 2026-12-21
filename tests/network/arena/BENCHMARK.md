@@ -1,5 +1,152 @@
 # Relay network benchmark
 
+## Replication and input delivery, wire version 2
+
+The original Relay used RogueShooter `930a573` and Fieldwork `e6551cd`.
+The updated Relay in this revision uses Fieldwork `149d705`. Before and
+after numbers below use matching host and client binaries. The old
+binary includes equivalent timers for publication, decoding and reading.
+Rebuild both ends and any room directory for the new wire format.
+
+### Sixteen players over QUIC
+
+A Linux Ryzen 5 3600X ran one server and two groups of eight clients.
+Each case ran twice per build in alternating order, eight seconds per
+match. The host simulated at 60 Hz and sent up to 30 updates/s per peer.
+Each state packet had the same 1,024-byte limit. The normal arena started
+with 24 props and allowed them to settle. The stress runs kept every prop
+moving. Each cell shows the mean of the two original results followed by
+the mean of the two updated results. Small timing differences can reflect
+scheduling or the actions chosen by bots.
+
+**Bandwidth and freshness.** Upload and download are per player from host
+QUIC counters, excluding IP and UDP headers, after one second of warmup.
+Updates/s is per prop averaged over the first client in each process.
+Gap columns average the two processes' p95 intervals between updates,
+each pooled across eight clients. Near means within six metres. Initial
+sync is the slowest client to receive all initial props in a match.
+
+| Props | Upload B/s | Download B/s | Updates/s | Near gap ms | Far gap ms | Initial sync ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 24–36 | 15,398 → 8,689 | 19,654 → 17,011 | 11.19 → 10.54 | 33 → 33 | 33 → 33 | 33 → 33 |
+| 256 | 15,635 → 8,845 | 36,177 → 35,963 | 5.56 → 7.79 | 33 → 33 | 400 → 233 | 567 → 500 |
+| 512 | 15,484 → 8,818 | 35,920 → 35,982 | 2.75 → 3.87 | 33 → 33 | 1,650 → 817 | 1,367 → 1,100 |
+| 1,024 | 15,570 → 8,815 | 36,097 → 35,919 | 1.31 → 1.82 | 167 → 100 | 3,075 → 2,517 | 2,783 → 2,300 |
+
+Upload fell 43–44% in all four cases. Normal-scene download fell 13%.
+Resting props stop sending deltas, so a lower update count in that scene
+can also reflect how long the props kept moving. In the stress runs, the
+same state budget carried 39–41% more updates per prop with less than 1%
+change in download. At 1,024 props, distant updates still had a 2.5 s p95
+gap. A game that needs immediate interaction with distant objects should
+treat this as a delivery limit.
+
+**Processing time.** Read measures Relay extracting data from the client
+mirror, including freshness reporting. Decode times the whole Fieldwork
+pump on those same successful reads. Both are per client, averaged over
+the two processes' medians. Publish includes staging and scheduling all
+16 peers. Server step includes simulation and any publication due that
+tick. Process CPU combines both processes during seconds 2–7. One full
+logical core is 100%.
+
+| Props | Read p50 µs | Decode p50 µs | Publish p95 ms | Server p95 ms | Server p99 ms | CPU % |
+|---:|---:|---:|---:|---:|---:|---:|
+| 24–36 | 2.0 → 1.7 | 9.3 → 8.5 | 0.174 → 0.126 | 0.324 → 0.254 | 0.371 → 0.290 | 27.6 → 27.5 |
+| 256 | 9.5 → 6.0 | 22.8 → 25.2 | 0.352 → 0.393 | 0.990 → 1.038 | 1.069 → 1.175 | 31.6 → 32.5 |
+| 512 | 19.0 → 9.1 | 24.4 → 26.0 | 0.602 → 0.612 | 2.124 → 2.059 | 2.381 → 2.265 | 37.3 → 35.1 |
+| 1,024 | 41.1 → 14.7 | 27.8 → 28.9 | 1.054 → 1.018 | 5.229 → 4.917 | 5.556 → 5.224 | 56.8 → 50.9 |
+
+At 1,024 props the median read cost fell 64% and the whole server
+step improved 6% at p95. More deltas per packet also meant more work in
+the decoder. Server p95 rose 5% at 256 props. No measured server step
+exceeded the 16.67 ms budget in any of the 32 matches.
+
+### Delay and packet loss
+
+Eight clients used the local link. Eight went through a UDP proxy with
+the stated extra round trip, ±4 ms independent jitter in each direction,
+and 2% random loss after the first second. The arena had 256 moving props.
+Proxy byte rates cover only those eight delayed clients, measured before
+dropping packets during seconds 2–7. Prop and server metrics cover the
+same population as above.
+
+| RTT ms | Upload B/s | Download B/s | Updates/s | Far gap ms | Server p95 ms |
+|---:|---:|---:|---:|---:|---:|
+| 30 | 14,464 → 11,682 | 35,590 → 35,579 | 5.46 → 7.63 | 408 → 225 | 1.001 → 0.999 |
+| 100 | 14,397 → 12,157 | 34,591 → 34,603 | 5.33 → 7.48 | 433 → 242 | 1.020 → 1.025 |
+
+Confirmed commands leave the input history early. With a long round
+trip, five consecutive unconfirmed 22-byte commands share a header,
+reducing a full recovery packet from 156 to 120 bytes before QUIC.
+A burst that loses every copy can still lose an input. Separate
+blackout tests blocked both directions for six seconds. All eight
+affected clients resumed and received fresh state.
+
+Delayed clients uploaded 19% less at 30 ms and 16% less at 100 ms.
+Across all four updated proxy matches the host accepted 15,053 state
+packets. At shutdown 14,829 had matching receipts, 115 had expired
+and 109 remained open. The worker replaced 16 queued packets. No local
+queue rejected a publication. Two of 703 automated shots used the
+current frame because the requested history was unavailable. The 12
+clean-link matches with the new build reported zero fallbacks in 2,495
+shots. These counts measure history availability. Human hit perception
+was outside the test.
+
+### Motion accuracy
+
+Separate `--motion-report` runs compare predicted poses against the host
+at matching simulation ticks. These are position errors and the cost to
+sample all props. Missing slots, recycled occupants and discontinuous
+snapshot pairs are excluded. These numbers don't measure display latency.
+
+| Props | Nearby p95 mm | Distant p95 mm | Sampling µs |
+|---:|---:|---:|---:|
+| 512 | 25.7 → 16.1 | 2,482.5 → 1,288.5 | 41.9 → 38.7 |
+| 1,024 | 139.0 → 110.0 | 2,336.5 → 2,021.5 | 69.3 → 62.2 |
+
+### Isolating the CPU changes
+
+An additional in-memory test delivered every publication immediately.
+Each pair ran in alternating order three times. The table uses the median
+of three run medians in microseconds of thread CPU per publication for
+all 16 seats. Each run measured 210 publications after 30 warmup
+publications. The paired checks compared packet bytes, poses, generations,
+per-slot ticks and final freshness histograms. All matched.
+
+| Change | Props | Measurement | Before µs | After µs |
+|---|---:|---|---:|---:|
+| Cache changed slots | 24–36 | Relay read | 12.60 | 13.60 |
+| Cache changed slots | 256 | Relay read | 49.75 | 41.44 |
+| Cache changed slots | 1,024 | Relay read | 301.27 | 110.78 |
+| Cache changed slots | 1,024 | Read with freshness disabled | 271.51 | 35.57 |
+| Sparse traversal and viewer-only prediction | 24–36 | Publish | 60.36 | 39.30 |
+| Sparse traversal and viewer-only prediction | 1,024 | Decode | 233.66 | 191.59 |
+| Sparse traversal and viewer-only prediction | 1,024 | Apply receipts | 5.00 | 7.82 |
+
+The cache comparison used Relay `9e4a046` / Fieldwork `14dfcc7` and
+Relay `cb3cb0a` / Fieldwork `216bde1`. The last three rows compare the
+compact wire build with the final milestone during development, including
+clock and delivery accounting changes. Relay's normal scene traversed
+53 of 273 reserved slots. It retains the highest slot ever published so
+a late removal still gets retried. The 14 bots skip prediction while the
+two viewer sessions retain it. Tracking pending changes adds receipt work.
+
+### Repeating the live comparisons
+
+Preserve the old and new release executables under separate names.
+From the RogueShooter root, run the following on Linux.
+
+```sh
+python3 tests/network/arena/compare.py old/relay new/relay --repeat 2 --seconds 8
+make -C tests/network/arena test test-network test-reconnect
+```
+
+The driver writes per-process logs and `summary.csv` to a fresh directory.
+An uninstrumented older binary leaves the three stage timing fields empty.
+Automated aim uses received state. The separate presentation tests cover
+the shared render and aim tick at 30, 60 and 144 FPS, including a burst,
+hold and reset. A physical Mac and Wi-Fi were outside this comparison.
+
 ## Adaptive priority and movement prediction
 
 Relay now uses a six-metre distance scale, speed, approach direction and

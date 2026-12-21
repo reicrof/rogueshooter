@@ -4,6 +4,7 @@
 #include "motion.h"
 #include "motion_report.h"
 #include <chrono>
+#include <cinttypes>
 #include <cstdio>
 #include <deque>
 #include <poll.h>
@@ -33,9 +34,10 @@ struct Config
 };
 struct View
 {
-   const fw_net_t *propView = nullptr;
+   const fw_net_t *client = nullptr;
    LocalMotion local{};
    RemoteMotion remote{};
+   double displayTick() const { return client ? relay_render_tick(client) : remote.latest().tick; }
    float median = 0, tail = 0, confirmation = 0, hitMs = 0, peerRtt = 0;
    int peers = 0, gaps = 0;
 };
@@ -67,15 +69,19 @@ struct Samples
 static_assert(N == FW_NET_PLAYERS);
 using Connection = std::unique_ptr<fw_net_t, decltype(&fw_net_disconnect)>;
 
-inline Connection connect(const Config &cfg, bool listen, Lz4Report *report = nullptr)
+enum class Role { Host, Viewer, Bot };
+inline Connection connect(const Config &cfg, Role role, Lz4Report *report = nullptr)
 {
+   bool listen = role == Role::Host;
    fw_net_config_t net{};
    // The launcher provisions a self-signed certificate per test.
    // The protocol number separates sessions. It isn't a credential.
-   net.protocol = uint32_t(cfg.key ^ (cfg.key >> 32) ^ 0x524c5903) | 1;
+   net.protocol = uint32_t(cfg.key ^ (cfg.key >> 32) ^ 0x524c5905) | 1;
    net.endpoint = {(cfg.host ? cfg.local : cfg.other).c_str(), cfg.port, nullptr};
    net.cert = net.roots = cfg.cert.c_str();
    net.key = cfg.privateKey.c_str();
+   if (role == Role::Viewer)
+      net.playout = {(snapshotTicks + .25f) * 1000.f / FW_TICK_RATE, 125, 150};
    Connection result(listen ? fw_net_listen(&net) : fw_net_connect(&net), fw_net_disconnect);
    RelayOptions options{};
    options.limit = cfg.limit();
@@ -86,7 +92,7 @@ inline Connection connect(const Config &cfg, bool listen, Lz4Report *report = nu
       options.radius = cfg.priority == Priority::RoundRobin ? 0 : NEARBY_RADIUS;
       options.adaptive = cfg.priority == Priority::Adaptive;
    }
-   else if (cfg.predict || cfg.motionReport)
+   else if (role == Role::Viewer && (cfg.predict || cfg.motionReport))
       options.prediction_ms = 100;
    if (!result || !relay_enable(result.get(), options))
       throw std::runtime_error("cannot open Fieldwork session or enable replication");
@@ -103,7 +109,7 @@ inline size_t writeInput(uint8_t (&data)[FW_NET_INPUT_BYTES], int id, const Inpu
    out.f32(c.pitch);
    out.f32(c.f);
    out.f32(c.r);
-   fw_net_put(&out.bytes, c.fire | (c.active << 1), 1);
+   fw_net_put(&out.bytes, c.fire | (c.active << 1) | (c.sync << 2), 1);
    if (out.bytes.bad)
       throw std::length_error("input overflow");
    return out.bytes.pos;
@@ -121,7 +127,9 @@ inline bool readInput(fw_net_message_t &msg, int &id, Input &c)
    unsigned flags = fw_net_get(&in.bytes, 1);
    c.fire = flags & 1;
    c.active = flags & 2;
-   return fw_net_done(in.bytes) && id < N && flags < 4 && c.seq && msg.tick == c.seq &&
+   c.sync = flags & 4;
+   return fw_net_done(in.bytes) && id < N && flags < 8 && c.seq && msg.tick == c.seq &&
+          (!c.sync || (!c.fire && !c.f && !c.r)) &&
           fabsf(c.yaw) <= 8 && fabsf(c.pitch) <= MAX_PITCH && fabsf(c.f) <= 1 && fabsf(c.r) <= 1;
 }
 
@@ -140,12 +148,38 @@ struct Server
    bool connected[N]{};
    int online = 0;
    explicit Server(const Config &cfg)
-       : timing(cfg.autoPlay), net(connect(cfg, true, cfg.lz4 ? &compression : nullptr)),
+       : timing(cfg.autoPlay), net(connect(cfg, Role::Host, cfg.lz4 ? &compression : nullptr)),
          registry(relay_create(cfg.limit()), relay_destroy), props(cfg.limit())
    {
       if (!registry)
          throw std::runtime_error("cannot register Relay entities");
       world.seedProps(cfg.initialProps);
+   }
+   void reportDelivery() const
+   {
+      fw_net_delivery_t sum{};
+      unsigned active = 0;
+      for (int i = 0; i < N; ++i)
+      {
+         if (!connected[i])
+            continue;
+         ++active;
+         auto d = fw_net_stats(net.get(), peers[i]).replication;
+         sum.accepted += d.accepted;
+         sum.rejected += d.rejected;
+         sum.superseded += d.superseded;
+         sum.handed_off += d.handed_off;
+         sum.confirmed += d.confirmed;
+         sum.expired += d.expired;
+         sum.unmatched += d.unmatched;
+         sum.outstanding += d.outstanding;
+         sum.oldest_ticks = std::max(sum.oldest_ticks, d.oldest_ticks);
+      }
+      printf("delivery peers=%u accepted=%" PRIu64 " rejected=%" PRIu64 " superseded=%" PRIu64
+             " handed_off=%" PRIu64 " confirmed=%" PRIu64 " expired=%" PRIu64 " unmatched=%" PRIu64
+             " outstanding=%" PRIu64 " oldest_ticks=%" PRIu64 " shots=%" PRIu64 " fallback=%" PRIu64 "\n",
+             active, sum.accepted, sum.rejected, sum.superseded, sum.handed_off, sum.confirmed,
+             sum.expired, sum.unmatched, sum.outstanding, sum.oldest_ticks, world.shotAttempts, world.shotFallbacks);
    }
    void receive()
    {
@@ -163,6 +197,14 @@ struct Server
             if (!readInput(msg, i, c) || (peers[i] && (peers[i] != msg.peer || !connected[i])) ||
                 (seat != std::end(peers) && seat != peers + i) || c.seq <= commands[i].seq)
                continue;
+            // The last client image may predate a deploy or a withdrawal.
+            // A neutral sync only establishes focus for an existing seat.
+            if (c.sync && peers[i])
+            {
+               c.active = commands[i].active;
+               c.yaw = commands[i].yaw;
+               c.pitch = commands[i].pitch;
+            }
             peers[i] = msg.peer;
             connected[i] = true;
             lastSeen[i] = world.now.tick;
@@ -333,12 +375,10 @@ struct Client
    }
    Input neutral(uint32_t seq, bool deploy) const
    {
-      const auto &me = state.a[id];
       Input c{};
       c.seq = seq;
-      c.active = state.tick ? me.active : deploy;
-      c.yaw = me.yaw;
-      c.pitch = me.pitch;
+      c.active = deploy;
+      c.sync = true;
       return c;
    }
    void init(int lane, const Config &cfg)
@@ -346,7 +386,7 @@ struct Client
       id = lane;
       brain.rng = fw_rng_stream(149, id);
       brain.turn = angle(V{} - spawnPoints[id]);
-      net = connect(cfg, false);
+      net = connect(cfg, id < 2 ? Role::Viewer : Role::Bot);
       ticks.resize(cfg.limit());
       incoming.props.limit = state.props.limit = int(cfg.limit());
    }
@@ -493,7 +533,7 @@ struct Session
       V eye = view.local.eye(seconds());
       view.local = {};
       view.local.prediction = eye;
-      view.propView = nullptr;
+      view.client = nullptr;
    }
    void receive(Client &cl)
    {
@@ -560,7 +600,7 @@ struct Session
          if (resumed)
          {
             view.remote.count = 0;
-            view.propView = cfg.predict ? cl.net.get() : nullptr;
+            view.client = cl.net.get();
             motionReport.lastSnapshot = 0;
             motionReport.previous.clear();
          }
@@ -573,6 +613,27 @@ struct Session
          view.peerRtt = info.ping[1 - id];
       }
       std::swap(cl.state, cl.incoming);
+   }
+   // A click survives intervening render frames with the aim it was made
+   // against. Continuous fire can use a newer frame between input ticks.
+   void control(Input next, bool click, bool down)
+   {
+      if (controls.fire && next.active)
+      {
+         next.yaw = controls.yaw;
+         next.pitch = controls.pitch;
+         next.view = controls.view;
+         click = true;
+      }
+      next.fire = next.active && click;
+      controls = next;
+      held = next.active && down;
+   }
+   void presented(Input &input, double tick)
+   {
+      input.view = uint32_t(std::llround(tick));
+      if (!controls.fire)
+         controls.view = input.view;
    }
    void send()
    {
@@ -730,6 +791,7 @@ struct Session
                               cfg.priority == Priority::Nearby ? "nearby" : "round-robin";
          printf("traffic mode=%s seconds=%.3f down_Bps_per_peer=%.1f up_Bps_per_peer=%.1f server_Bps=%.1f policy=%s\n",
                 cfg.raw ? "raw" : "compact", elapsed, tx / N, rx / N, tx, policy);
+         server->reportDelivery();
          if (cfg.motionReport)
             motionReport.report();
          if (cfg.lz4)

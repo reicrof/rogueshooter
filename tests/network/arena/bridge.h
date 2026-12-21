@@ -40,6 +40,7 @@ typedef struct RelayOptions
    Lz4Report *report;
 } RelayOptions;
 bool relay_enable(fw_net_t *session, RelayOptions options);
+double relay_render_tick(const fw_net_t *client);
 RelayRegistry *relay_create(unsigned limit);
 void relay_destroy(RelayRegistry *registry);
 bool relay_focus(RelayRegistry *registry, fw_net_t *host, fw_peer_t peer, unsigned index, uint32_t ack);

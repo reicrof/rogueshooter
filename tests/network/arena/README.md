@@ -65,6 +65,9 @@ after half a second. The server keeps the player's health, score and
 respawn timer until the seat expires or the player leaves. A new occupant
 starts with a fresh identity and score. Each rifle shot uses a fresh input
 with its own aim and view tick, even when a release arrives in the same batch.
+During resynchronization the client requests a fresh state using a neutral
+command. The host preserves the existing seat's last deployment and aim
+even if the client missed the update that changed them.
 
 ## Move the cargo
 
@@ -82,6 +85,13 @@ is 256 props, including the
 The original cargo stays in play.
 
 ## Replication
+
+Build both processes with the same Fieldwork networking checkout. The
+wire protocol uses `fieldwork/2` for grouped inputs and a new schema tag
+for short replica headers. Older binaries cannot join an upgraded host.
+Relay sends up to five unconfirmed commands. Five consecutive 22-byte
+commands share a single header, so a full recovery packet takes 120 bytes
+before QUIC. Acknowledgments usually make the window shorter on a LAN.
 
 The C adapter in [bridge.c](bridge.c) registers match information, 16
 players and one record per active prop in a Fieldwork entity registry.
@@ -109,10 +119,12 @@ setting for ordinary Fieldwork physics bodies. Relay owns its transforms
 in a standalone qu3e scene, so its schema identifies the position and
 rotation fields once. The engine encodes them at millimetre resolution
 within ±32.767 m (6 bytes) and uses 4 bytes for a unit quaternion. A
-position outside that range escapes to full precision. `--raw-poses`
+position outside that range escapes to full precision. A compact prop
+delta changing both position and rotation uses 12 bytes including its
+slot and mask. `--raw-poses`
 preserves all seven floats. Actor movement and aim here stay full precision.
 
-For prop rendering the client sets `.prediction_ms = 100` and calls
+For prop rendering the two viewer clients set `.prediction_ms = 100` and call
 `fw_replica_pose_at` with the same fractional tick used for players.
 Fieldwork estimates motion from successive position fields, interpolates
 rotation and blends corrections. The forecast is bounded and settles back
@@ -166,6 +178,17 @@ count bytes entering the proxy per delayed peer. QUIC rates include all
 16 clients. Publication measures the full server pass. Decode and read
 measure the engine update and Relay extraction per client on successful
 snapshot reads. Timers run in automated matches only.
+
+The host's `delivery` line totals the current links at shutdown. Check
+`rejected` for local queue pressure and `superseded` for waiting states
+replaced before handoff. The QUIC worker samples handoffs and replacements
+every 100 ms. `accepted` equals `confirmed + expired + outstanding`.
+`unmatched` counts late or duplicate acknowledgments. `oldest_ticks` is
+the largest wait for progress on a changed slot across these clients.
+It includes changes deferred to fit the packet budget. A reconnect
+resets that peer's counters. `shots` and `fallback` span the whole match.
+The latter counts shots evaluated against the current frame because
+their requested tick was missing or outside the server's history window.
 
 See the [16-client measurements](BENCHMARK.md) for the original UDP
 baseline, the two Fieldwork modes and the per-packet LZ4 comparison.
@@ -228,8 +251,8 @@ python3 tests/network/arena/play.py --mode load --seconds 10 --props 48 256 512 
 All times are milliseconds measured on the sending machine. The host player's
 QUIC traffic stays local. Look at the **client window** for the Wi-Fi cost.
 The SHOT and HIT measurements exclude waiting for the next input tick, display
-scanout and mouse hardware. During held fire, each shot uses the most recent
-input accepted by the server. A missing shot acknowledgement can be recovered
+scanout and mouse hardware. Each shot uses the first fresh fire request
+accepted for that step. A missing shot acknowledgement can be recovered
 from a snapshot. Missing packets can bias timing samples.
 
 Each process owns one human and seven bot sessions. Each bot acts on received
@@ -253,11 +276,15 @@ The predicted body takes corrections immediately. The camera interpolates
 between local steps and eases small corrections while mouse aim stays immediate.
 Death, respawn and large corrections reset smoothing.
 
-Other players use a separate clock over six snapshots. Its target delay
-ranges from 2.25 to 7.5 ticks (about 38–125 ms) according to the gaps between
-arrivals. If the buffer runs dry, the last known pose holds. Shot input
-reports the tick displayed when aiming. The host still caps hit rewind
-at nine ticks (150 ms).
+Each viewer reads Fieldwork's presentation clock once per frame for
+remote players, prop sampling and aim. The six-frame actor buffer uses
+the same clock as prediction corrections. Relay configures
+`fw_net_config_t.playout` for 37.5–125 ms of target delay. An empty
+buffer holds the newest pose. A server gap over 150 ms resets the clock
+and the actor buffer. Shots report the displayed tick rounded to the
+nearest simulation step. The host caps hit rewind at nine ticks (150 ms).
+The 14 additional bot clients act on authoritative replicas and skip
+the unused prediction work.
 
 ## Recheck both architectures
 

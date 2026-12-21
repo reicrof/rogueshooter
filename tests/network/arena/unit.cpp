@@ -27,6 +27,8 @@ static void packets()
    assert(!readInput(m, id, decoded));
    m.data[0] = 3;
    m.data[n - 1] = 4;
+   assert(!readInput(m, id, decoded)); // A sync cannot carry movement.
+   m.data[n - 1] = 8;
    assert(!readInput(m, id, decoded));
    for (float f : {NAN, INFINITY, -INFINITY, 10.f})
    {
@@ -391,23 +393,21 @@ static void remoteMotion()
    Actor &player = frame.a[1];
    player.health = 100;
    double last = 0;
-   // Two regular seconds, a 100 ms burst, then packets back to back.
+   // The engine owns the clock. Actor samples use its fractional tick.
    for (int i = 0; i <= 150; i++)
    {
       frame.tick = 100 + 2 * i;
       player.pos.x = i * .01f;
       player.yaw = i % 2 ? PI - .1f : -PI + .1f;
-      double t = (i >= 60 && i < 63 ? 62 : i) * 2. / FW_TICK_RATE;
+      double t = i * 2. / FW_TICK_RATE;
       remote.push(frame, t);
-      double tick = remote.tick(t);
+      double tick = std::max(100., frame.tick - 2.25);
       assert(tick >= last && tick <= frame.tick);
       last = tick;
       Actor shown = player;
       remote.sample(1, tick, shown);
       assert(fabsf(shown.pos.x - float(tick - 100) * .005f) < .0001f);
       assert(fabsf(shown.yaw) > 3);
-      if (i == 63)
-         assert(remote.delay >= 6);
    }
    Actor respawned = player;
    ++respawned.deaths;
@@ -416,7 +416,7 @@ static void remoteMotion()
    assert(respawned.pos.x == 5);
    frame.tick += 60;
    remote.push(frame, 6);
-   assert(remote.tick(6) == frame.tick);
+   assert(remote.count == 1 && remote.latest().tick == frame.tick);
 }
 int main()
 {

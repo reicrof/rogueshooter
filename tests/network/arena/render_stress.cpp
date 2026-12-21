@@ -41,7 +41,7 @@ static void measure(Screen &screen, const Config &cfg, int total)
          if (closed(event))
             throw std::runtime_error("benchmark interrupted");
       const auto start = Clock::now();
-      screen.draw(cfg, *view, input, false, 0, 0, 1.5 * period, 120, false, false);
+      screen.draw(cfg, *view, input, false, 0, 0, 1.5 * period, frame.tick - snapshotTicks * .5, 120, false, false);
       glFinish();
       if (i >= 0)
          ms[i] = std::chrono::duration<double, std::milli>(Clock::now() - start).count();

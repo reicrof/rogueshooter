@@ -692,7 +692,7 @@ struct Screen
       fclose(f);
    }
    void draw(const Config &cfg, const View &v, Input c, bool scores, float kick, float bob, double now,
-             int fps, bool capture, bool present = true)
+             double remoteTick, int fps, bool capture, bool present = true)
    {
       int w, h;
       SDL_GetWindowSizeInPixels(win, &w, &h);
@@ -728,8 +728,7 @@ struct Screen
       glEnable(GL_DEPTH_TEST);
       glEnable(GL_FOG);
       glCallList(scene + Yard);
-      double remoteTick = v.remote.tick(now);
-      Props props = v.remote.sampleProps(remoteTick, v.propView);
+      Props props = v.remote.sampleProps(remoteTick, cfg.predict ? v.client : nullptr);
       glCallList(scene + (recent(uint32_t(remoteTick), props.lastDrop, 5) ? Flash : Target));
       if (v.remote.count)
          drawProps(props, scene + Crate, scene + Ball, scene + DroppedBall);
