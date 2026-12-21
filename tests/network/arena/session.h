@@ -511,6 +511,7 @@ struct Session
    Input pending[256]{};
    double sent[256]{};
    double start = 0, due = 0, simulationDue = 0, lastLog = 0, measure = 0;
+   double deadline = 0;
    fw_net_stats_t baseline{};
    fw_random_stream_t propRng = fw_rng_stream(149, N);
    int duels = 0, over = 0;
@@ -592,7 +593,15 @@ struct Session
       int id = cl.id;
       if (id < 2)
       {
-         allJoined |= info.online == N;
+         if (!allJoined && info.online == N)
+         {
+            allJoined = true;
+            // Window startup can take longer than the 500 ms stale-state
+            // timeout. Time rendered trials from the first full roster so
+            // the host doesn't shut down while the other view still runs.
+            if (cfg.autoPlay && !cfg.headless && cfg.duration)
+               deadline = seconds() + cfg.duration;
+         }
          pings.add(fw_net_stats(cl.net.get(), 0).rtt_ms / 1000.);
          const auto &a = s.a[id];
          if (a.kills != cl.state.a[id].kills && a.victim == 1 - id)
@@ -699,6 +708,7 @@ struct Session
    void begin()
    {
       due = lastLog = start = seconds();
+      deadline = start + cfg.duration;
       // Offset the host's fixed step from its clients. Give their QUIC
       // workers a quarter tick to deliver input without blocking rendering.
       simulationDue = due + .25 / FW_TICK_RATE;
@@ -710,7 +720,7 @@ struct Session
    void pump()
    {
       double now = seconds();
-      if (cfg.duration && now - start >= cfg.duration)
+      if (cfg.duration && now >= deadline)
       {
          running = false;
          return;

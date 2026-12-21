@@ -250,7 +250,10 @@ python3 tests/network/arena/play.py --mode load --seconds 10 --props 48 256 512 
   warm-up. The renderer repeats the same view at 1152 × 648 in a hidden
   window. It times 100 draws including GPU completion after 12 warm-ups.
 * `bench` runs real headless network matches. `load` also draws both moving
-  views offscreen. With seeded counts, both keep bodies moving with staggered
+  views offscreen. Rendered trials start their duration on the first full
+  roster so different window startup times cannot end the host early.
+  If the room never fills, the original launch deadline still applies.
+  With seeded counts, both keep bodies moving with staggered
   impulses. `--loopback` runs both sets of eight clients locally without SSH.
   Server timing covers physics and queuing the 16 peers' updates. QUIC
   workers, polling and client processing are outside that interval. Frame
@@ -335,7 +338,9 @@ normalization, movement and collisions using the native builds. Floating-point
 contraction is disabled. Different arithmetic results do not fail the bit test.
 
 Use `--mode precision` or `--mode bench` for individual checks. Smoke mode
-opens both windows. In automated matches the human slots shoot the floating
+opens both windows and uses SDL's dummy audio driver on the remote Mac,
+where CoreAudio may block at startup over SSH. Interactive play keeps native
+audio. In automated matches the human slots shoot the floating
 target, duel and then use the same controllers as the bots. Each process checks
 that its clients see valid poses, receive updates and reach the requested
 prop count or see drops during normal play. Two clients can receive

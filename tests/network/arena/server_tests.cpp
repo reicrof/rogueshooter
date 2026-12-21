@@ -432,7 +432,11 @@ static void changedProps()
 {
    Config cfg{};
    cfg.autoPlay = true;
+   cfg.duration = 10;
    Session session(cfg);
+   // The other window took a second to start. Time the full room once,
+   // without extending this deadline at every update or reconnect.
+   session.deadline = seconds() + cfg.duration - 1;
    Client &cl = session.clients[0];
    fw_net_t host, &net = *cl.net;
    net.host = &host;
@@ -490,8 +494,11 @@ static void changedProps()
    };
    for (unsigned i = 1; i < INITIAL_PROPS; ++i)
       change(i, 0);
+   const double earliestDeadline = seconds() + cfg.duration;
    check(INITIAL_PROPS);
    assert(!cl.completeTick);
+   assert(session.allJoined && session.deadline >= earliestDeadline);
+   const double deadline = session.deadline;
    change(0, 0);
    change(INITIAL_PROPS, 1); // Pose before count.
    check(1);
@@ -532,6 +539,7 @@ static void changedProps()
    host.tick += snapshotTicks;
    session.receive(cl);
    assert(cl.gaps == gaps + 1 && cl.possible == possible + 3 * INITIAL_PROPS);
+   assert(session.deadline == deadline);
 }
 
 int main()

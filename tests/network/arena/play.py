@@ -112,7 +112,10 @@ def pair(ssh, remote, local_ip, mac_ip, host, port, mode, seconds, capture, prop
                     args.extend(["--capture", "neo.ppm" if mac else str(OUT / "linux.ppm")])
         if not mac or not ssh:
             return [str(OUT / tag), *args]
-        return ssh + ["cd " + shlex.quote(remote) + " && exec " + shlex.join(["./out/" + tag, *args])]
+        # A remote CoreAudio device can stall an unattended window until
+        # the host startup deadline. Interactive play keeps native audio.
+        prefix = ["env", "SDL_AUDIO_DRIVER=dummy"] if mode == "smoke" else []
+        return ssh + ["cd " + shlex.quote(remote) + " && exec " + shlex.join([*prefix, "./out/" + tag, *args])]
 
     print(f"{label} / {host} hosting on port {port}", flush=True)
     processes = {}
