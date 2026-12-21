@@ -1,0 +1,45 @@
+#pragma once
+#include "lz4_report.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include <fieldwork/network.h>
+
+// Plain C records for Fieldwork's typed replication API. No pointers into
+// gameplay vectors or native physics objects survive a publish.
+typedef struct RelayActor
+{
+   float x, z, yaw, pitch;
+   uint32_t shot, hit, hurt, shot_seq;
+   uint16_t kills, deaths;
+   uint8_t health, dead, shield, attacker, victim;
+   bool active;
+} RelayActor;
+
+typedef struct RelayProp
+{
+   float position[3], rotation[4];
+   uint32_t generation;
+} RelayProp;
+
+typedef struct RelayInfo
+{
+   uint32_t spawns, last_drop;
+   uint16_t count;
+   uint8_t online;
+   float ping[2];
+} RelayInfo;
+
+typedef struct RelayRegistry RelayRegistry;
+bool relay_enable(fw_net_t *session, unsigned limit, bool compact, Lz4Report *report);
+RelayRegistry *relay_create(unsigned limit);
+void relay_destroy(RelayRegistry *registry);
+bool relay_focus(RelayRegistry *registry, fw_net_t *host, fw_peer_t peer, unsigned index, uint32_t ack);
+bool relay_publish(RelayRegistry *registry, fw_net_t *host, uint32_t tick, const RelayInfo *info,
+                   const RelayActor *actors, const RelayProp *props);
+bool relay_info(fw_net_t *client, RelayInfo *info);
+uint64_t relay_actor(fw_net_t *client, unsigned index, RelayActor *actor, uint64_t *ack);
+uint64_t relay_prop(fw_net_t *client, unsigned index, RelayProp *prop);
+#ifdef __cplusplus
+}
+#endif

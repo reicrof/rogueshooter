@@ -1,9 +1,12 @@
 #include "render.h"
 #include <cstdlib>
 using namespace relay;
-static void display(const Config &cfg, Shared &shared, Screen &screen)
+static void display(const Config &cfg, Session &session, Screen &screen)
 {
    Input input;
+   const View &v = session.view;
+   Samples frameTimes;
+   int slowFrames = 0;
    input.yaw = cfg.lane ? PI : 0;
    Actor previous{};
    int frames = 0, fps = 0;
@@ -16,13 +19,15 @@ static void display(const Config &cfg, Shared &shared, Screen &screen)
       held = click = false;
       captureMouse(screen.win, active);
    };
-   while (shared.running)
+   session.begin();
+   while (session.running)
    {
+      double begin = cfg.offscreen ? seconds() : 0;
       SDL_Event e;
       while (SDL_PollEvent(&e))
       {
          if (closed(e))
-            shared.running = false;
+            session.running = false;
          if (unfocused(e) && input.active)
             capture(false);
          if (key(e))
@@ -30,7 +35,7 @@ static void display(const Config &cfg, Shared &shared, Screen &screen)
             if (key(e) == SDLK_ESCAPE)
                capture(false);
             if (key(e) == quitKey && !input.active)
-               shared.running = false;
+               session.running = false;
             if (key(e) == muteKey)
                screen.muted = !screen.muted;
          }
@@ -46,22 +51,20 @@ static void display(const Config &cfg, Shared &shared, Screen &screen)
          if (e.type == mouseMotion && input.active)
          {
             input.yaw = remainderf(input.yaw + e.motion.xrel * .00225f, 2 * PI);
-            input.pitch = clamp(input.pitch - e.motion.yrel * .00225f, -1.15f, 1.15f);
+            input.pitch = clamp(input.pitch - e.motion.yrel * .00225f, -MAX_PITCH, MAX_PITCH);
          }
       }
       auto keys = SDL_GetKeyboardState(nullptr);
       input.f = keys[SDL_SCANCODE_W] - keys[SDL_SCANCODE_S];
       input.r = keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A];
       input.fire = input.active && (click || held);
-      View v;
       {
-         std::lock_guard<std::mutex> lock(shared.mutex);
-         v = shared.view;
-         bool queued = shared.controls.fire && input.active;
-         shared.controls = input;
-         shared.controls.fire |= queued;
-         shared.held = held;
+         bool queued = session.controls.fire && input.active;
+         session.controls = input;
+         session.controls.fire |= queued;
+         session.held = held;
       }
+      session.pump();
       double now = seconds();
       auto &me = v.remote.latest().a[cfg.lane];
       if (cfg.autoPlay)
@@ -98,45 +101,72 @@ static void display(const Config &cfg, Shared &shared, Screen &screen)
          frames = 0;
       }
       bool snap = !captured && !cfg.capture.empty() && now - start >= 1.2 && me.health && v.peers == N;
-      screen.draw(cfg, v, input, keys[SDL_SCANCODE_TAB], kick, bob, now, fps, snap);
+      screen.draw(cfg, v, input, keys[SDL_SCANCODE_TAB], kick, bob, now, fps, snap, !cfg.offscreen);
+      if (cfg.offscreen)
+      {
+         glFinish();
+         if (begin - start >= 1 && v.peers == N)
+         {
+            double elapsed = seconds() - begin;
+            frameTimes.add(elapsed);
+            slowFrames += elapsed > 1. / 60;
+         }
+      }
       // The next input was aimed at the remote poses on this frame.
       input.view = uint32_t(std::llround(v.remote.tick(now)));
       captured |= snap;
       nextFrame += 1. / (input.active ? 120 : 30);
       double delay = nextFrame - seconds();
       if (delay > 0)
-         std::this_thread::sleep_for(std::chrono::duration<double>(delay));
+         session.waitUntil(nextFrame);
       else
          nextFrame = seconds();
    }
+   if (cfg.offscreen)
+      printf("frame_ms count=%zu p50=%.3f p95=%.3f p99=%.3f over=%d\n", frameTimes.count,
+             frameTimes.p(.5), frameTimes.p(.95), frameTimes.p(.99), slowFrames);
 }
 int main(int argc, char **argv)
 try
 {
    if (argc < 7)
    {
-      fprintf(stderr, "usage: relay host|join 0|1 local-ip other-ip port session-hex [--auto] [--headless] "
-                      "[--seconds N] [--capture file.ppm]\n");
+      fprintf(stderr, "usage: relay host|join 0|1 local-ip other-ip port session-hex --cert file [--key file] [--auto] [--headless] "
+                      "[--seconds N] [--capture file.ppm] [--props COUNT] [--offscreen] [--raw-poses] [--lz4-report]\n");
       return 2;
    }
    Config c;
    c.host = std::string(argv[1]) == "host";
    c.lane = atoi(argv[2]);
    int port = atoi(argv[5]);
-   c.local = address(argv[3], port);
-   c.other = address(argv[4], port);
+   c.local = argv[3];
+   c.other = argv[4];
+   c.port = uint16_t(port);
    c.key = strtoull(argv[6], nullptr, 16);
-   if (c.lane < 0 || c.lane > 1 || !c.key || port <= 0 || port > 65535)
+   if ((!c.host && std::string(argv[1]) != "join") || c.lane < 0 || c.lane > 1 ||
+       !c.key || port <= 0 || port > 65535)
       throw std::runtime_error("bad session arguments");
    for (int i = 7; i < argc; i++)
    {
       std::string opt = argv[i];
-      if (opt == "--headless")
+      if (opt == "--cert" && i + 1 < argc)
+         c.cert = argv[++i];
+      else if (opt == "--key" && i + 1 < argc)
+         c.privateKey = argv[++i];
+      else if (opt == "--raw-poses")
+         c.raw = true;
+      else if (opt == "--lz4-report")
+         c.lz4 = true;
+      else if (opt == "--headless")
          c.headless = true;
+      else if (opt == "--offscreen")
+         c.offscreen = true;
       else if (opt == "--watch-stdin")
          c.watch = true;
       else if (opt == "--auto")
          c.autoPlay = true;
+      else if (opt == "--props" && i + 1 < argc)
+         c.initialProps = std::stoi(argv[++i]);
       else if (opt == "--seconds" && i + 1 < argc)
          c.duration = atoi(argv[++i]);
       else if (opt == "--capture" && i + 1 < argc)
@@ -144,30 +174,22 @@ try
       else
          throw std::runtime_error("bad option");
    }
-   Shared shared;
-   Session session(c, shared);
+   if (c.cert.empty() || (c.host && c.privateKey.empty()) ||
+       c.initialProps < INITIAL_PROPS || c.initialProps > MAX_PROPS)
+      throw std::runtime_error("invalid prop count or missing session certificate/key");
+   Session session(c);
    if (c.headless)
-      return session.run() ? 0 : 1;
-   Screen screen;
-   screen.init(c);
-   bool ok = false;
-   std::thread network(
-       [&]
-       {
-          try
-          {
-             ok = session.run();
-          }
-          catch (std::exception &e)
-          {
-             fprintf(stderr, "network error: %s\n", e.what());
-             shared.running = false;
-          }
-       });
-   display(c, shared, screen);
-   shared.running = false;
-   network.join();
-   return ok ? 0 : 1;
+   {
+      session.begin();
+      session.waitUntil(std::numeric_limits<double>::infinity());
+   }
+   else
+   {
+      Screen screen;
+      screen.init(c, c.offscreen);
+      display(c, session, screen);
+   }
+   return session.report() ? 0 : 1;
 }
 catch (std::exception &e)
 {

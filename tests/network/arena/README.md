@@ -1,9 +1,10 @@
 # Relay 149
 
 A two-computer FPS for measuring input and shot latency on a trusted IPv4 LAN.
-This standalone test uses Fieldwork's fixed simulation clock and random streams.
-Its renderer, hit detection and UDP protocol live here. It does not change the
-engine or add multiplayer to Second Shift.
+Relay links Fieldwork’s networking and core libraries. Fieldwork handles
+QUIC, input history, reconnection and entity replication. Relay owns
+movement, combat, the qu3e simulation and presentation. Second Shift
+remains an offline game.
 
 ## Start both windows from Linux
 
@@ -21,12 +22,20 @@ on the Mac, and runs unit checks on both. Keep the launcher running. Closing
 either window ends the pair. The launcher removes its temporary Mac folder on
 exit. Local builds and per-machine logs are under `build/network/arena/`.
 
-Both desktops need a graphical login, C++17, make, pkg-config, OpenGL 2.1 and
-a compatible SDL development package. Linux uses system SDL2, GL and the
-sibling Fieldwork checkout. The Mac uses SDL3 and Apple Clang. SSH must already
-have a trusted host key and noninteractive access. The game uses direct UDP.
-Each run gets a random session ID and accepts the two designated IPs only.
-There is no encryption or protection against hostile peers. Use a private LAN.
+Windowed tests need a graphical login and OpenGL 2.1. Builds need C11,
+C++17, make, pkg-config and the same OpenSSL 3 dependency as Fieldwork
+networking. Linux uses SDL2 for the test window and Fieldwork's SDL3
+development files for the core build. The Mac uses Homebrew SDL3, Apple
+Clang and `openssl@3`. SSH needs a trusted host key and noninteractive
+login. The launcher creates a temporary self-signed certificate for
+the host's address. Only the public certificate crosses SSH. Use a trusted
+private LAN. Relay assigns seats from each client's first valid input and
+has no player account authentication.
+
+The Makefile looks for a sibling Fieldwork checkout with `network.mk`,
+then the networking worktree. Set `ENGINE=/absolute/path/to/Fieldwork`
+to override it. `make -s -C tests/network/arena engine-path` prints the
+selected directory. The Mac gets a temporary source copy from this path.
 
 ## Play
 
@@ -49,25 +58,114 @@ limits. A gold X marks a confirmed hit. After a kill, respawn takes 2.5 seconds.
 This is a continuous free-for-all. Unfocused and undeployed players stay out
 of combat while their bot clients keep running.
 
+## Move the cargo
+
+The arena starts with 12 orange crates and 12 blue balls. Shoot the floating
+bullseye above the center lane to drop a green ball. Each hit releases one.
+Shoot a prop off-center to spin it, or walk into it to push it. Players and
+bots can move props without changing their own predicted movement. Props
+collide with each other and the arena, and can block a shot.
+
+Only the host simulates the bodies, using two substeps per tick. Shots use
+authoritative history for the requested aim tick, capped at 150 ms. An
+impulse applies to the same object at its current pose. The normal limit
+is 256 props, including the
+24 original objects. Once full, the next hit replaces the oldest green ball.
+The original cargo stays in play.
+
+## Replication
+
+The C adapter in [bridge.c](bridge.c) registers match information, 16
+players and one record per active prop in a Fieldwork entity registry.
+A publication gives the player's own record first priority. The roster
+gets up to half of the 1,024-byte budget including that player. Other
+changed records rotate through the remaining space. Each packet can be
+applied independently. The last acknowledged values are the baseline for
+the next delta. Recycled balls carry a generation with their pose, so
+the renderer can distinguish a replacement even when the match-wide drop
+count arrives earlier.
+
+Relay enables `.compact_poses = true` on both endpoints. This is the only
+setting for ordinary Fieldwork physics bodies. Relay owns its transforms
+in a standalone qu3e scene, so its schema identifies the position and
+rotation fields once. The engine encodes them at millimetre resolution
+within ±32.767 m (6 bytes) and uses 4 bytes for a unit quaternion. A
+position outside that range escapes to full precision. `--raw-poses`
+preserves all seven floats. Actor movement and aim here stay full precision.
+
+A 30 Hz publication rate does not guarantee a 30 Hz update per prop.
+Resting props cost nothing once acknowledged. During large all-moving
+stress tests, a prop may be older than the server's shot history. A shot
+can miss a moving object that still appears under the crosshair. The
+`freshness` line measures newly received prop records per second per prop,
+including idle props in the denominator. It counts samples observed by
+the human client.
+
+## Scale tests
+
+See the [16-client measurements](BENCHMARK.md) for the original UDP
+baseline, the two Fieldwork modes and the per-packet LZ4 comparison.
+
+Use `--props N` to start a full arena with N props (25 to 4,096). This
+also sets the recycling limit to N. Omit the option to start with the
+original 24 props and let players spawn more. High counts are for testing.
+
+```sh
+make -C tests/network/arena test-network
+python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512
+python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --raw-poses
+python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --lz4-report
+make -C tests/network/arena benchmarks
+build/network/arena/stress --steps 360 48 256 512 1024 2048 3072
+build/network/arena/render_stress 48 256 512 1024
+python3 tests/network/arena/play.py --mode profile --props 48 256 512 1024
+python3 tests/network/arena/play.py --mode bench --seconds 10 --props 48 256 512 1024
+python3 tests/network/arena/play.py --mode load --seconds 10 --props 48 256 512 1024
+```
+
+* `profile` runs the two standalone benchmarks on both machines. The
+  simulation measures a full world step with 16 players after a one-second
+  warm-up. The renderer repeats the same view at 1152 × 648 in a hidden
+  window. It times 100 draws including GPU completion after 12 warm-ups.
+* `bench` runs real headless network matches. `load` also draws both moving
+  views offscreen. With seeded counts, both keep bodies moving with staggered
+  impulses. `--loopback` runs both sets of eight clients locally without SSH.
+  Server timing covers physics and queuing the 16 peers' updates. QUIC
+  workers, polling and client processing are outside that interval. Frame
+  timing includes the pump performed during drawing, interpolation,
+  rendering and GPU completion. Measurements skip the first second.
+* `traffic` uses Fieldwork's QUIC counters including acknowledgements and
+  framing, excluding IP and UDP headers, averaged over all 16 clients.
+  Measurement starts after warm-up with all clients present.
+* `--lz4-report` separately times DHOP's LZ4 encoder on each queued
+  replication packet before encryption. The estimate charges one byte per
+  packet and keeps the raw bytes if compression expands them. Every block
+  is decoded and checked. This option never changes actual traffic.
+  Measure CPU and frame costs in a separate run without the observer.
+* Logs under `build/network/arena/` include percentiles, counts over 16.67 ms,
+  received snapshots and gaps. Each machine runs eight clients. Multiply
+  the per-client payload by eight for traffic over the LAN. Use `--port`
+  to run a separate match. Other traffic and GPU activity can affect timings.
+
 ## Read the telemetry
 
 | HUD field | Meaning |
 |---|---|
-| RTT and P95 | Median and 95th percentile of the last 300 input echoes, about five seconds |
-| PEER | The other human client's rolling median RTT to the server |
+| RTT and P95 | Median and 95th percentile of the last 300 samples of QUIC RTT |
+| PEER | The other human client's QUIC RTT as measured by the server |
 | SHOT | Latest time from sending the firing input to receiving server shot acceptance |
 | HIT | Latest time from that input to receiving a snapshot confirming damage |
 | GAPS | Skipped snapshot sequence positions, including late or reordered states |
-| LIVE | Connected UDP clients, including spectators |
+| LIVE | Connected Fieldwork clients, including spectators |
 
 All times are milliseconds measured on the sending machine. The host player's
-UDP traffic stays local. Look at the **client window** for the Wi-Fi cost.
+QUIC traffic stays local. Look at the **client window** for the Wi-Fi cost.
 The SHOT and HIT measurements exclude waiting for the next input tick, display
 scanout and mouse hardware. During held fire, each shot uses the most recent
 input accepted by the server. A missing shot acknowledgement can be recovered
 from a snapshot. Missing packets can bias timing samples.
 
-Each process owns one human and seven bot sockets. Each bot acts on received
+Each process owns one human and seven bot sessions. Each bot acts on received
 snapshots. The host advances a 60 Hz authoritative simulation, receives input
 at 60 Hz per client and distributes state at 30 Hz. Cosmetic recoil is local.
 Damage and kills are authoritative.
@@ -111,8 +209,11 @@ normalization, movement and collisions using the native builds. Floating-point
 contraction is disabled. Different arithmetic results do not fail the bit test.
 
 Use `--mode precision` or `--mode bench` for individual checks. Smoke mode
-opens both windows. In automated matches the human slots first aim at each
-other and then use the same controllers as the bots. Optional captures are
+opens both windows. In automated matches the human slots shoot the floating
+target, duel and then use the same controllers as the bots. Each process checks
+that its clients see valid poses, receive updates and reach the requested
+prop count or see drops during normal play. Two clients can receive
+different deltas on the same tick. Optional captures are
 read from the game's own framebuffers. Per-client logs include snapshot counts,
 timings, and server-side kills, deaths and respawns. A hit is timed only if
 its triggering shot is still identified in the received state.

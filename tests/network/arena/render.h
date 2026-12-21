@@ -224,6 +224,166 @@ inline bool recent(uint32_t now, uint32_t then, uint32_t ticks)
 {
    return then && now - then < ticks;
 }
+// Local XY plane facing outwards. Four sides, then the bottom and top.
+inline void cubeFace(int face)
+{
+   if (face < 4)
+      glRotatef(90 * face, 0, 1, 0);
+   else
+      glRotatef(face == 4 ? 90 : -90, 1, 0, 0);
+   glTranslatef(0, 0, 1);
+   glNormal3f(0, 0, 1);
+}
+inline void freightCrate()
+{
+   for (int face = 0; face < 6; face++)
+   {
+      glPushMatrix();
+      cubeFace(face);
+      rect(-1, -1, 2, 2, ink);
+      glTranslatef(0, 0, .008f);
+      rect(-.88f, -.88f, 1.76f, 1.76f, 0xffb23d);
+      // Four recessed panels leave an X brace. The latch marks the top edge.
+      glTranslatef(0, 0, .008f);
+      tint(0xb25624);
+      for (int i = 0; i < 4; i++)
+      {
+         glBegin(GL_TRIANGLES);
+         glVertex2f(-.57f, .72f);
+         glVertex2f(0, .15f);
+         glVertex2f(.57f, .72f);
+         glEnd();
+         glRotatef(90, 0, 0, 1);
+      }
+      rect(-.39f, .73f, .78f, .24f, ink);
+      glTranslatef(0, 0, .008f);
+      rect(-.27f, .79f, .54f, .12f, white);
+      glPopMatrix();
+   }
+}
+inline void stripedBall(Color shell)
+{
+   // The breaks in the equatorial stripe make spin about the pole visible too.
+   constexpr int slices = 24, rows = 16;
+   auto vertex = [](int i, int j)
+   {
+      float lon = 2 * PI * i / slices, lat = PI * (float(j) / rows - .5f);
+      float x = cosf(lat) * cosf(lon), y = sinf(lat), z = cosf(lat) * sinf(lon);
+      glNormal3f(x, y, z);
+      glVertex3f(x, y, z);
+   };
+   glBegin(GL_QUADS);
+   for (int j = 0; j < rows; ++j)
+      for (int i = 0; i < slices; ++i)
+      {
+         int band = std::min(j, rows - 1 - j);
+         Color c = band == 0 ? gold : band == 1 || band == 5 ? ink : shell;
+         if (band >= 6)
+            c = i % (slices / 2) < 2 ? ink : white;
+         tint(c);
+         vertex(i, j);
+         vertex(i, j + 1);
+         vertex(i + 1, j + 1);
+         vertex(i + 1, j);
+      }
+   glEnd();
+}
+inline void propShadow(Vec3 p, float r)
+{
+   // Project onto the apron or the roof of a cover block. Clip at roof edges.
+   Box plane{0, 0, WALL, WALL, 0};
+   for (auto b : cover)
+      if (p.y > b.h && fabsf(p.x - b.x) < b.w && fabsf(p.z - b.z) < b.d)
+         plane = {b.x, b.z, b.w, b.d, b.h + .07f};
+   float gap = std::max(0.f, p.y - plane.h - r);
+   float size = 1.52f * r + .1f * gap, y = plane.h + .019f;
+   glBegin(GL_TRIANGLE_FAN);
+   tint(ink, 1, .68f / (1 + gap));
+   glVertex3f(p.x, y, p.z);
+   tint(ink, 1, 0);
+   for (int j = 0; j <= 16; ++j)
+   {
+      float a = j * PI / 8;
+      glVertex3f(clamp(p.x + size * cosf(a), plane.x - plane.w, plane.x + plane.w), y,
+                 clamp(p.z + size * sinf(a), plane.z - plane.d, plane.z + plane.d));
+   }
+   glEnd();
+}
+inline void drawProps(const Props &props, GLuint crate, GLuint ball, GLuint droppedBall)
+{
+   glDepthMask(GL_FALSE);
+   for (int i = 0; i < props.count(); ++i)
+      propShadow(props.poses[i].pos, propExtent(i));
+   glDepthMask(GL_TRUE);
+
+   // Keep the light in world space as the bodies tumble.
+   const GLfloat sun[] = {.45f, 1, .3f, 0}, sky[] = {.5f, .54f, .6f, 1}, light[] = {.64f, .61f, .55f, 1};
+   glPushAttrib(GL_LIGHTING_BIT | GL_ENABLE_BIT);
+   glEnable(GL_LIGHTING);
+   glEnable(GL_LIGHT0);
+   glEnable(GL_COLOR_MATERIAL);
+   glEnable(GL_NORMALIZE);
+   glLightfv(GL_LIGHT0, GL_POSITION, sun);
+   glLightfv(GL_LIGHT0, GL_DIFFUSE, light);
+   glLightModelfv(GL_LIGHT_MODEL_AMBIENT, sky);
+   for (int i = 0; i < props.count(); ++i)
+   {
+      const Pose &p = props.poses[i];
+      float r = propExtent(i);
+      Vec3 x = rotate(p.rot, {r, 0, 0}), y = rotate(p.rot, {0, r, 0}), z = rotate(p.rot, {0, 0, r});
+      const GLfloat transform[] = {x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0,
+                                   p.pos.x, p.pos.y, p.pos.z, 1};
+      glPushMatrix();
+      glMultMatrixf(transform);
+      glCallList(i < CRATES ? crate : i < INITIAL_PROPS ? ball : droppedBall);
+      glPopMatrix();
+   }
+   glPopAttrib();
+}
+inline void dropTarget(bool flash)
+{
+   glPushMatrix();
+   glTranslatef(DROP_CENTER.x, DROP_CENTER.y, DROP_CENTER.z);
+   glScalef(DROP_HALF, DROP_HALF, DROP_HALF);
+   box(0, 0, 0, 2, 2, 2, ink);
+   for (int face = 0; face < 5; ++face)
+   {
+      glPushMatrix();
+      cubeFace(face);
+      glTranslatef(0, 0, .004f);
+      rect(-.91f, -.91f, 1.82f, 1.82f, flash ? white : gold);
+      glTranslatef(0, 0, .004f);
+      rect(-.81f, -.81f, 1.62f, 1.62f, flash ? ice : orange);
+      glTranslatef(0, face == 4 ? 0 : .13f, .004f);
+      auto disc = [](float radius, Color c)
+      {
+         glTranslatef(0, 0, .004f);
+         tint(c);
+         glBegin(GL_TRIANGLE_FAN);
+         glVertex2f(0, 0);
+         for (int i = 0; i <= 24; ++i)
+            glVertex2f(radius * cosf(i * PI / 12), radius * sinf(i * PI / 12));
+         glEnd();
+      };
+      disc(.59f, ink);
+      disc(.44f, white);
+      disc(.28f, flash ? ice : orange);
+      disc(.14f, flash ? white : ink);
+      if (face != 4)
+         for (int s : {-1, 1})
+         {
+            tint(ink);
+            glBegin(GL_QUADS);
+            glVertex2f(0, -.9f);
+            glVertex2f(s * .44f, -.68f);
+            glVertex2f(s * .44f, -.52f);
+            glVertex2f(0, -.73f);
+            glEnd();
+         }
+      glPopMatrix();
+   }
+   glPopMatrix();
+}
 inline void robot(const Actor &a, int id, unsigned tick, float walk, double poseTick)
 {
    Color armor = id < 2 ? 0x00f6fc : 0xff492c;
@@ -388,9 +548,10 @@ inline void hud(const View &v, const Config &cfg, bool active, bool scores, bool
       rect(cx - 298, 205, 596, 5, orange);
       label(-cx, 240, 2, ice, "FIELDWORK   /   LAN PLAYTEST");
       label(-cx, 282, 9, white, "RELAY 149");
-      label(-cx, 374, 2, white, "WASD MOVE    MOUSE AIM    HOLD TO FIRE");
-      rect(cx - 166, 421, 332, 50, ice);
-      label(-cx, 436, 3, ink, "CLICK TO DEPLOY");
+      label(-cx, 363, 2, white, "WASD MOVE    MOUSE AIM    HOLD TO FIRE");
+      label(-cx, 392, 2, gold, "SHOOT THE FLOATING CUBE TO DROP A SPHERE");
+      rect(cx - 166, 430, 332, 50, ice);
+      label(-cx, 445, 3, ink, "CLICK TO DEPLOY");
       rect(cx - 272, 531, 544, 38, ink, .84f);
       label(-cx, 543, 2, white, "TAB SCORES / M AUDIO / ESC RELEASE / Q QUIT");
    }
@@ -431,12 +592,17 @@ struct Screen
 {
    SDL_Window *win = nullptr;
    SDL_GLContext gl = nullptr;
+   enum Mesh { Yard, Crate, Ball, DroppedBall, Target, Flash, MeshCount };
    GLuint scene = 0;
    Sound sound{};
    std::vector<float> effects[4];
    bool muted = false;
-   void init(const Config &cfg)
+   void init(const Config &cfg, bool hidden = false)
    {
+#ifdef __APPLE__
+      if (hidden)
+         SDL_SetHint("SDL_MAC_BACKGROUND_APP", "1");
+#endif
       if (!initVideo())
          throw std::runtime_error(SDL_GetError());
       SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
@@ -445,7 +611,7 @@ struct Screen
       SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
       std::string title =
           std::string("Relay 149   /   ") + names[cfg.lane] + (cfg.host ? "   /   Host" : "   /   Client");
-      win = window(title.c_str());
+      win = window(title.c_str(), hidden);
       if (!win || !(gl = SDL_GL_CreateContext(win)))
          throw std::runtime_error(SDL_GetError());
       SDL_SetWindowMinimumSize(win, 800, 500);
@@ -456,10 +622,19 @@ struct Screen
       SDL_GL_SetSwapInterval(1);
 #endif
       printf("GL %s / %s\n", glGetString(GL_VERSION), glGetString(GL_RENDERER));
-      scene = glGenLists(1);
-      glNewList(scene, GL_COMPILE);
-      yard();
-      glEndList();
+      scene = glGenLists(MeshCount);
+      auto compile = [this](Mesh mesh, auto build, auto... args)
+      {
+         glNewList(scene + mesh, GL_COMPILE);
+         build(args...);
+         glEndList();
+      };
+      compile(Yard, yard);
+      compile(Crate, freightCrate);
+      compile(Ball, stripedBall, 0x2388f0);
+      compile(DroppedBall, stripedBall, 0x00d5ae);
+      compile(Target, dropTarget, false);
+      compile(Flash, dropTarget, true);
       glEnable(GL_BLEND);
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
       glFogi(GL_FOG_MODE, GL_LINEAR);
@@ -467,7 +642,8 @@ struct Screen
       glFogf(GL_FOG_END, 71);
       const GLfloat haze[] = {.82f, .90f, .87f, 1};
       glFogfv(GL_FOG_COLOR, haze);
-      sound = audioOpen();
+      if (!hidden)
+         sound = audioOpen();
       muted = !sound;
       auto rng = fw_rng_stream(149, 22);
       for (int k = 0; k < 4; k++)
@@ -492,7 +668,7 @@ struct Screen
          audioClose(sound);
       if (gl)
       {
-         glDeleteLists(scene, 1);
+         glDeleteLists(scene, MeshCount);
          closeGL(gl);
       }
       if (win)
@@ -513,7 +689,7 @@ struct Screen
       fclose(f);
    }
    void draw(const Config &cfg, const View &v, Input c, bool scores, float kick, float bob, double now,
-             int fps, bool capture)
+             int fps, bool capture, bool present = true)
    {
       int w, h;
       SDL_GetWindowSizeInPixels(win, &w, &h);
@@ -548,8 +724,12 @@ struct Screen
       glTranslatef(-eye.x, me.dead ? -.55f : -EYE, -eye.z);
       glEnable(GL_DEPTH_TEST);
       glEnable(GL_FOG);
-      glCallList(scene);
+      glCallList(scene + Yard);
       double remoteTick = v.remote.tick(now);
+      Props props = v.remote.sampleProps(remoteTick);
+      glCallList(scene + (recent(uint32_t(remoteTick), props.lastDrop, 5) ? Flash : Target));
+      if (v.remote.count)
+         drawProps(props, scene + Crate, scene + Ball, scene + DroppedBall);
       for (int j = 0; j < N; j++)
          if (j != id && s.a[j].health)
          {
@@ -559,7 +739,7 @@ struct Screen
             if (recent(s.tick, a.shot, 3))
             {
                V aim = forward(a.yaw);
-               float distance = std::min(42.f, trace(a.pos, aim));
+               float distance = std::min(42.f, traceShot(a.pos, aim, a.pitch, props).distance);
                if (a.shot == a.hit && a.victim < N)
                   distance = std::min(distance, (s.a[a.victim].pos - a.pos).len());
                V muzzle = a.pos + right(aim) * .24f + aim;
@@ -586,7 +766,8 @@ struct Screen
       hud(v, cfg, c.active, scores, muted, 720 * aspect, now, fps);
       if (capture)
          screenshot(cfg.capture, w, h);
-      SDL_GL_SwapWindow(win);
+      if (present)
+         SDL_GL_SwapWindow(win);
    }
 };
 } // namespace relay

@@ -14,10 +14,10 @@ inline bool initVideo()
 {
    return SDL_Init(SDL_INIT_VIDEO) == 0;
 }
-inline SDL_Window *window(const char *title)
+inline SDL_Window *window(const char *title, bool hidden)
 {
    return SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1152, 648,
-                           SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+                           SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0));
 }
 inline void captureMouse(SDL_Window *, bool active)
 {
@@ -70,9 +70,10 @@ inline bool initVideo()
 {
    return SDL_Init(SDL_INIT_VIDEO);
 }
-inline SDL_Window *window(const char *title)
+inline SDL_Window *window(const char *title, bool hidden)
 {
-   return SDL_CreateWindow(title, 1152, 648, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+   return SDL_CreateWindow(title, 1152, 648, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
+                                             (hidden ? SDL_WINDOW_HIDDEN : 0));
 }
 inline void captureMouse(SDL_Window *win, bool active)
 {

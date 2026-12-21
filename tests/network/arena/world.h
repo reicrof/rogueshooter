@@ -1,4 +1,5 @@
 #pragma once
+#include "props.h"
 #include <fieldwork/game_time.h>
 extern "C"
 {
@@ -9,12 +10,15 @@ extern "C"
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <stdexcept>
 
 namespace relay
 {
 using std::clamp;
 constexpr int N = 16, HISTORY = 16;
 constexpr float PI = 3.14159265f, WALL = 22, EYE = 1.53f;
+constexpr float MAX_PITCH = 1.54f; // The underside of the target is hittable from directly below.
 const char *const names[N] = {"LINUX", "NEO", "ECHO", "BYTE", "FLUX", "ION",  "ROOK", "NOVA",
                               "JOLT",  "LUX", "KITE", "ZERO", "RUSH", "VOLT", "ONYX", "ASH"};
 struct V
@@ -70,6 +74,21 @@ struct Frame
 {
    uint32_t tick = 0;
    Roster a{};
+   Props props{};
+};
+// Native bodies belong exclusively to the server. Snapshot history and
+// remote interpolation need only the poses and the drop serial.
+class PropPhysics
+{
+   struct Impl;
+   std::unique_ptr<Impl> impl;
+
+public:
+   PropPhysics();
+   ~PropPhysics();
+   void reset(int index, const Pose &pose, Vec3 velocity);
+   void kick(int index, Vec3 direction, Vec3 offset);
+   void step(Props &props, const Roster &players, const std::array<V, N> &movement);
 };
 inline bool blocked(V p)
 {
@@ -91,26 +110,42 @@ inline void move(V &p, const Input &c)
    if (!blocked(next))
       p = next;
 }
-// Slab intersection. All cover is taller than the eye and all targets.
-inline float trace(V p, V d)
+inline float trace(V p, V d, float slope = 0)
 {
+   Ray ray{{p.x, EYE, p.z}, {d.x, slope, d.z}};
    float distance = 70;
-   for (auto box : cover)
-   {
-      float lo = 0, hi = distance;
-      auto slab = [&](float pos, float dir, float size)
-      {
-         if (fabsf(dir) < 1e-6f)
-            return fabsf(pos) <= size;
-         float a = (-size - pos) / dir, b = (size - pos) / dir;
-         lo = std::max(lo, std::min(a, b));
-         hi = std::min(hi, std::max(a, b));
-         return lo <= hi;
-      };
-      if (slab(p.x - box.x, d.x, box.w) && slab(p.z - box.z, d.z, box.d))
-         distance = lo;
-   }
+   for (auto b : cover)
+      distance = ray.box({b.x, b.h / 2, b.z}, {b.w, b.h / 2, b.d}, distance);
    return distance;
+}
+struct ShotPath
+{
+   Ray ray;
+   float distance;
+   int prop = -1;
+   bool dispenser = false;
+};
+inline ShotPath traceShot(V p, V d, float pitch, const Props &props)
+{
+   float slope = tanf(pitch);
+   ShotPath hit{{{p.x, EYE, p.z}, {d.x, slope, d.z}}, trace(p, d, slope)};
+   float target = hit.ray.box(DROP_CENTER, {DROP_HALF, DROP_HALF, DROP_HALF}, hit.distance);
+   if (target < hit.distance)
+   {
+      hit.distance = target;
+      hit.dispenser = true;
+   }
+   for (int i = 0; i < props.count(); ++i)
+   {
+      float near = hit.ray.prop(i, props.poses[i], hit.distance);
+      if (near < hit.distance)
+      {
+         hit.prop = i;
+         hit.distance = near;
+         hit.dispenser = false;
+      }
+   }
+   return hit;
 }
 struct Brain
 {
@@ -192,6 +227,77 @@ struct World
    fw_game_time_t clock{};
    Frame now{}, history[HISTORY]{};
    uint32_t respawns[N]{}, shots[N]{}, hits[N]{};
+   PropPhysics physics;
+   World()
+   {
+      // Paired positions keep the opening duel and the spawn points clear.
+      constexpr V sites[] = {{-3, 14}, {8, 6}, {-13, 10}, {15, 1}, {-5, 6}, {11, 18},
+                             {2, 14}, {-7, 15}, {1.7f, 5}, {-10, 7}, {-19, 5}, {14, 9}};
+      static_assert(std::size(sites) * 2 == INITIAL_PROPS);
+      for (int i = 0; i < INITIAL_PROPS; ++i)
+      {
+         V p = sites[i / 2] * (i % 2 ? -1 : 1);
+         auto &pose = now.props.poses[i];
+         pose.pos = {p.x, propExtent(i), p.z};
+         physics.reset(i, pose, {});
+      }
+   }
+   // Pre-fill the drop slots for a repeatable load test. Visit a shuffled
+   // grid so every size uses the whole yard. Start the extra balls in motion.
+   void seedProps(int total)
+   {
+      auto &p = now.props;
+      if (now.tick || p.count() != INITIAL_PROPS || total < INITIAL_PROPS || total > MAX_PROPS)
+         throw std::invalid_argument("invalid initial prop count");
+      if (total == INITIAL_PROPS)
+         return;
+      p.limit = total;
+      p.poses.reserve(total);
+      for (int n = 0; p.count() < total; ++n)
+      {
+         constexpr int width = 36, cells = width * width;
+         int cell = (n * 503) % cells;
+         V v{(cell % width - 17.5f) * 1.2f, (cell / width - 17.5f) * 1.2f};
+         if (blocked(v) || (fabsf(v.x) < 2 && fabsf(v.z) < 2))
+            continue;
+         bool clear = true;
+         for (V s : spawnPoints)
+            if ((v - s).len() < 1.1f)
+               clear = false;
+         if (!clear)
+            continue;
+         int i = p.count();
+         V d = forward(i * 2.4f);
+         p.poses.push_back({{v.x, 2.1f + (n / cells) * 1.25f, v.z}, {}});
+         physics.reset(i, p.poses.back(), {3 * d.x, 0, 3 * d.z});
+      }
+   }
+   void keepPropsMoving(fw_random_stream_t &rng)
+   {
+      // Benchmark only. Stagger nudges so bodies stay awake without a
+      // synchronized burst of contacts. Offset part of the shot's lift.
+      constexpr int interval = FW_TICK_RATE / 2;
+      for (int i = now.tick % interval; i < now.props.count(); i += interval)
+      {
+         V d = forward(2 * PI * fw_rng_unit(&rng)) * .18f;
+         physics.kick(i, {d.x, -.15f, d.z}, {});
+      }
+   }
+   void drop()
+   {
+      auto &props = now.props;
+      int slot = INITIAL_PROPS + props.spawns % props.slots();
+      if (slot == props.count())
+         props.poses.emplace_back();
+      // Spread consecutive drops around the underside, including simultaneous hits.
+      V out = forward(float(props.spawns % 8) * (3 * PI / 4));
+      Vec3 pos = DROP_CENTER + Vec3{out.x, -DROP_HALF - propExtent(slot) - .05f, out.z};
+      auto &pose = props.poses[slot];
+      pose = {pos, {}};
+      physics.reset(slot, pose, {out.x * 3, -1.5f, out.z * 3});
+      ++props.spawns;
+      props.lastDrop = now.tick;
+   }
    void spawn(int id, bool first)
    {
       auto &a = now.a[id];
@@ -229,19 +335,20 @@ struct World
       shots[id]++;
       // Rewind targets to the last rendered snapshot, capped at 150 ms.
       const Frame &past = history[c.view % HISTORY];
-      const auto &targets = (c.view && t - c.view <= 9 && past.tick == c.view) ? past.a : now.a;
+      const Frame &view = (c.view && t - c.view <= 9 && past.tick == c.view) ? past : now;
       V d = forward(c.yaw);
-      float limit = trace(a.pos, d);
+      ShotPath path = traceShot(a.pos, d, c.pitch, view.props);
+      float limit = path.distance;
       int victim = -1;
       bool head = false;
       for (int j = 0; j < N; j++)
       {
-         const Actor &b = targets[j], &live = now.a[j];
+         const Actor &b = view.a[j], &live = now.a[j];
          if (j == id || !live.health || live.shield || !b.health || b.deaths != live.deaths)
             continue;
          V delta = b.pos - a.pos;
          float dist = delta.dot(d), side = fabsf(delta.dot(right(d)));
-         float y = EYE + tanf(c.pitch) * dist;
+         float y = EYE + path.ray.dir.y * dist;
          if (dist < 0 || dist >= limit || y < .04f || y > 2.06f || side > (y > 1.63f ? .32f : .48f))
             continue;
          limit = dist;
@@ -249,7 +356,20 @@ struct World
          head = y > 1.64f;
       }
       if (victim < 0)
+      {
+         int i = path.prop;
+         if (path.dispenser)
+            drop();
+         else if (i >= 0 && view.props.generation(i) == now.props.generation(i))
+         {
+            // Use the historical contact point on the current rigid body.
+            const Pose &then = view.props.poses[i];
+            Vec3 dir = path.ray.dir;
+            Vec3 local = rotate(then.rot.inverse(), path.ray.origin + dir * limit - then.pos);
+            physics.kick(i, dir * (1 / sqrtf(dir.dot(dir))), rotate(now.props.poses[i].rot, local));
+         }
          return;
+      }
       auto &b = now.a[victim];
       a.hit = t;
       a.victim = victim;
@@ -269,6 +389,7 @@ struct World
    {
       fw_game_time_step(&clock, false);
       now.tick = (uint32_t)clock.game_ticks;
+      std::array<V, N> movement{};
       for (int i = 0; i < N; i++)
       {
          auto &a = now.a[i];
@@ -290,7 +411,9 @@ struct World
             --a.shield;
          a.yaw = c.yaw;
          a.pitch = c.pitch;
+         V start = a.pos;
          move(a.pos, c);
+         movement[i] = a.pos - start;
       }
       for (int k = 0; k < N; k++)
       {
@@ -299,6 +422,7 @@ struct World
          if (a.health && commands[i].fire && now.tick - a.shot >= (i < 2 ? 9u : 24u))
             shoot(i, commands[i]);
       }
+      physics.step(now.props, now.a, movement);
       history[now.tick % HISTORY] = now;
    }
 };

@@ -1,14 +1,14 @@
 #pragma once
-#include "wire.h"
+#include "bridge.h"
+#include "precision.h"
 #include "motion.h"
 #include <chrono>
 #include <cstdio>
 #include <deque>
-#include <vector>
-#include <mutex>
-#include <atomic>
 #include <poll.h>
-#include <fcntl.h>
+#include <thread>
+#include <unistd.h>
+#include <string>
 
 namespace relay
 {
@@ -19,11 +19,14 @@ inline double seconds()
 }
 struct Config
 {
-   sockaddr_in local{}, other{};
+   std::string local, other, cert, privateKey;
+   uint16_t port = 0;
+   bool raw = false, lz4 = false;
    uint64_t key = 0;
-   bool host = false, autoPlay = false, headless = false, watch = false;
-   int lane = 0, duration = 0;
+   bool host = false, autoPlay = false, headless = false, watch = false, offscreen = false;
+   int lane = 0, duration = 0, initialProps = INITIAL_PROPS;
    std::string capture;
+   unsigned limit() const { return initialProps == INITIAL_PROPS ? DEFAULT_PROPS : initialProps; }
 };
 struct View
 {
@@ -31,21 +34,6 @@ struct View
    RemoteMotion remote{};
    float median = 0, tail = 0, confirmation = 0, hitMs = 0, peerRtt = 0;
    int peers = 0, gaps = 0;
-};
-struct Shared
-{
-   std::mutex mutex;
-   Input controls{};
-   bool held = false;
-   View view{};
-   std::atomic<bool> running{true};
-};
-enum Kind
-{
-   COMMAND = 1,
-   PONG,
-   STATE,
-   SHOT
 };
 struct Samples
 {
@@ -68,80 +56,139 @@ struct Samples
       return buf[index];
    }
 };
-struct Socket
+static_assert(N == FW_NET_PLAYERS);
+using Connection = std::unique_ptr<fw_net_t, decltype(&fw_net_disconnect)>;
+
+inline Connection connect(const Config &cfg, bool listen, Lz4Report *report = nullptr)
 {
-   int fd = -1;
-   void open(sockaddr_in addr)
-   {
-      fd = bound(addr, SOCK_DGRAM);
-      check(fcntl(fd, F_SETFL, O_NONBLOCK), "nonblocking UDP");
-      int size = 512 * 1024;
-      setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
-   }
-   ~Socket()
-   {
-      if (fd >= 0)
-         close(fd);
-   }
-   void sendTo(const sockaddr_in &to, const Writer &w)
-   {
-      if (sendto(fd, w.data, w.n, 0, (const sockaddr *)&to, sizeof to) < 0 && errno != EAGAIN &&
-          errno != ENOBUFS && errno != EHOSTUNREACH && errno != ENETUNREACH)
-         check(-1, "UDP send");
-   }
-};
+   fw_net_config_t net{};
+   // The launcher provisions a self-signed certificate per test.
+   // The protocol number separates sessions. It isn't a credential.
+   net.protocol = uint32_t(cfg.key ^ (cfg.key >> 32) ^ 0x524c5901) | 1;
+   net.endpoint = {(cfg.host ? cfg.local : cfg.other).c_str(), cfg.port, nullptr};
+   net.cert = net.roots = cfg.cert.c_str();
+   net.key = cfg.privateKey.c_str();
+   Connection result(listen ? fw_net_listen(&net) : fw_net_connect(&net), fw_net_disconnect);
+   if (!result || !relay_enable(result.get(), cfg.limit(), !cfg.raw, report))
+      throw std::runtime_error("cannot open Fieldwork session or enable replication");
+   return result;
+}
+
+// Fieldwork owns input sequencing, redundancy, acknowledgements and framing.
+inline size_t writeInput(uint8_t (&data)[FW_NET_INPUT_BYTES], int id, const Input &c)
+{
+   FloatBlock out(data, sizeof(data));
+   fw_net_put(&out.bytes, id, 1);
+   fw_net_put(&out.bytes, c.view, 4);
+   out.f32(c.yaw);
+   out.f32(c.pitch);
+   out.f32(c.f);
+   out.f32(c.r);
+   fw_net_put(&out.bytes, c.fire | (c.active << 1), 1);
+   if (out.bytes.bad)
+      throw std::length_error("input overflow");
+   return out.bytes.pos;
+}
+inline bool readInput(fw_net_message_t &msg, int &id, Input &c)
+{
+   FloatBlock in(msg.data, msg.size);
+   id = int(fw_net_get(&in.bytes, 1));
+   c.seq = uint32_t(msg.tick);
+   c.view = uint32_t(fw_net_get(&in.bytes, 4));
+   c.yaw = in.f32();
+   c.pitch = in.f32();
+   c.f = in.f32();
+   c.r = in.f32();
+   unsigned flags = fw_net_get(&in.bytes, 1);
+   c.fire = flags & 1;
+   c.active = flags & 2;
+   return fw_net_done(in.bytes) && id < N && flags < 4 && c.seq && msg.tick == c.seq &&
+          fabsf(c.yaw) <= 8 && fabsf(c.pitch) <= MAX_PITCH && fabsf(c.f) <= 1 && fabsf(c.r) <= 1;
+}
+
 struct Server
 {
-   Socket socket;
+   Lz4Report compression{};
+   Connection net;
+   std::unique_ptr<RelayRegistry, decltype(&relay_destroy)> registry;
    World world;
-   sockaddr_in dest[N]{};
+   std::vector<RelayProp> props;
+   fw_peer_t peers[N]{};
    Input commands[N]{};
    uint32_t lastSeen[N]{}, packets[N]{};
-   float rtt[2]{};
-   bool tap[N]{};
+   bool tap[N]{}, connected[N]{};
    int online = 0;
-   void receive(const Config &cfg, Reader in, sockaddr_in src)
+   explicit Server(const Config &cfg)
+       : net(connect(cfg, true, cfg.lz4 ? &compression : nullptr)),
+         registry(relay_create(cfg.limit()), relay_destroy), props(cfg.limit())
    {
-      int kind, id;
-      Input c;
-      if (!in.header(cfg.key, kind, id, c.seq) || kind != COMMAND)
-         return;
-      bool local = id % 2 == cfg.lane;
-      if (src.sin_addr.s_addr != (local ? cfg.local : cfg.other).sin_addr.s_addr)
-         return;
-      if (dest[id].sin_port && dest[id].sin_port != src.sin_port && world.now.tick - lastSeen[id] < 120)
-         return;
-      float ping = in.f32();
-      if (!in.input(c) || !(ping >= 0 && ping < 60000))
-         return;
-      if (id < 2)
-      {
-         Writer w;
-         w.header(cfg.key, PONG, id, c.seq);
-         socket.sendTo(src, w);
-         rtt[id] = ping;
-      }
-      if (dest[id].sin_port == src.sin_port && c.seq <= commands[id].seq)
-         return;
-      dest[id] = src;
-      lastSeen[id] = world.now.tick;
-      packets[id]++;
-      tap[id] |= c.fire && !commands[id].fire;
-      commands[id] = c;
+      if (!registry)
+         throw std::runtime_error("cannot register Relay entities");
+      world.seedProps(cfg.initialProps);
    }
-   void step(const Config &cfg)
+   void receive()
+   {
+      fw_net_update(net.get());
+      fw_net_message_t msg;
+      while (fw_net_poll(net.get(), &msg))
+      {
+         auto seat = std::find(std::begin(peers), std::end(peers), msg.peer);
+         if (msg.kind == FW_NET_INPUT)
+         {
+            Input c;
+            int i;
+            if (!readInput(msg, i, c) || (peers[i] && peers[i] != msg.peer) ||
+                (seat != std::end(peers) && seat != peers + i))
+               continue;
+            peers[i] = msg.peer;
+            connected[i] = true;
+            lastSeen[i] = world.now.tick;
+            packets[i]++;
+            tap[i] |= c.fire && !commands[i].fire;
+            commands[i] = c;
+         }
+         else if (seat != std::end(peers) && (msg.kind == FW_NET_LOST || msg.kind == FW_NET_LEFT))
+         {
+            int i = int(seat - peers);
+            connected[i] = tap[i] = false;
+            commands[i] = {};
+            if (msg.kind == FW_NET_LEFT)
+               peers[i] = 0;
+         }
+      }
+   }
+   void publish()
+   {
+      const Frame &s = world.now;
+      RelayInfo info{s.props.spawns, s.props.lastDrop, uint16_t(s.props.count()), uint8_t(online), {}};
+      RelayActor actors[N];
+      for (int i = 0; i < N; ++i)
+      {
+         const auto &a = s.a[i];
+         actors[i] = {a.pos.x, a.pos.z, a.yaw, a.pitch, a.shot, a.hit, a.hurt, a.shotSeq, a.kills,
+                      a.deaths, a.health, a.dead, a.shield, a.attacker, a.victim, a.active};
+         if (!connected[i])
+            continue;
+         if (i < 2)
+            info.ping[i] = fw_net_stats(net.get(), peers[i]).rtt_ms;
+         if (!relay_focus(registry.get(), net.get(), peers[i], i, commands[i].seq))
+            throw std::runtime_error("invalid replication focus");
+      }
+      for (int i = 0; i < s.props.count(); ++i)
+      {
+         const auto &p = s.props.poses[i];
+         props[i] = {{p.pos.x, p.pos.y, p.pos.z}, {p.rot.x, p.rot.y, p.rot.z, p.rot.w}, s.props.generation(i)};
+      }
+      if (!relay_publish(registry.get(), net.get(), s.tick, &info, actors, props.data()))
+         throw std::runtime_error("Fieldwork replication failed");
+   }
+   void step()
    {
       online = 0;
       Input batch[N];
       for (int i = 0; i < N; i++)
       {
-         if (world.now.tick - lastSeen[i] > 120)
-         {
-            dest[i] = {};
-            commands[i] = {};
-         }
-         if (dest[i].sin_port)
-            online++;
+         online += connected[i];
          batch[i] = commands[i];
          batch[i].fire |= tap[i];
          tap[i] = false;
@@ -153,25 +200,18 @@ struct Server
       }
       world.step(batch);
       const auto &s = world.now;
-      for (int i = 0; i < N; i++)
+      for (int i = 0; i < 2; ++i)
       {
-         if (!dest[i].sin_port)
-            continue;
-         if (i < 2 && s.a[i].shot == s.tick)
+         if (connected[i] && s.a[i].shot == s.tick)
          {
-            Writer result;
-            result.header(cfg.key, SHOT, i, s.a[i].shotSeq);
-            socket.sendTo(dest[i], result);
+            uint8_t bytes[4];
+            fw_net_buffer_t result{bytes, sizeof(bytes), 0, false};
+            fw_net_put(&result, s.a[i].shotSeq, 4);
+            fw_net_send_event(net.get(), peers[i], bytes, sizeof(bytes));
          }
-         if (s.tick % snapshotTicks)
-            continue;
-         Writer w;
-         w.header(cfg.key, STATE, i, commands[i].seq);
-         w.u8(online);
-         w.f32(rtt[1 - i % 2]);
-         w.snapshot(s);
-         socket.sendTo(dest[i], w);
       }
+      if (!(s.tick % snapshotTicks))
+         publish();
    }
    void report()
    {
@@ -185,40 +225,102 @@ struct Server
 };
 struct Client
 {
-   Socket socket;
+   Connection net{nullptr, fw_net_disconnect};
    Brain brain{};
-   Frame state{};
+   Frame state{}, incoming{};
    int id = 0, snapshots = 0, gaps = 0;
+   std::vector<uint64_t> ticks;
+   uint64_t updates = 0, possible = 0;
+   double lastSample = 0, propSeconds = 0;
    void init(int lane, const Config &cfg)
    {
       id = lane;
       brain.rng = fw_rng_stream(149, id);
       brain.turn = angle(V{} - spawnPoints[id]);
-      sockaddr_in ip = cfg.local;
-      ip.sin_port = 0;
-      socket.open(ip);
+      net = connect(cfg, false);
+      ticks.resize(cfg.limit());
+      incoming.props.limit = state.props.limit = int(cfg.limit());
+   }
+
+   // The focus record stamps each received publication. Other entities
+   // are absolute deltas against their last acknowledged records.
+   bool read(uint32_t &ack, RelayInfo &info)
+   {
+      Frame &s = incoming;
+      RelayActor a;
+      uint64_t processed;
+      uint64_t tick = relay_actor(net.get(), id, &a, &processed);
+      if (tick <= state.tick || !processed)
+         return false;
+      if (!relay_info(net.get(), &info))
+         return false;
+      if (info.count > ticks.size() || info.count < INITIAL_PROPS || info.online > N ||
+          tick > UINT32_MAX || processed > UINT32_MAX)
+         throw std::runtime_error("invalid replicated world");
+      ack = uint32_t(processed);
+      s.tick = uint32_t(tick);
+      for (int i = 0; i < N; ++i)
+      {
+         if (!relay_actor(net.get(), i, &a, &processed))
+         {
+            s.a[i] = {};
+            continue;
+         }
+         s.a[i] = {{a.x, a.z}, a.yaw, a.pitch, a.shot, a.hit, a.hurt, a.shot_seq,
+                   a.kills, a.deaths, a.health, a.dead, a.shield, a.attacker, a.victim, a.active};
+      }
+      auto &p = s.props;
+      p.spawns = info.spawns;
+      p.lastDrop = info.last_drop;
+      p.poses.clear();
+      p.received.clear();
+      double now = seconds();
+      bool steady = info.online == N && tick > FW_TICK_RATE;
+      bool sample = steady && lastSample;
+      if (sample)
+      {
+         possible += info.count * ((tick - state.tick) / snapshotTicks);
+         propSeconds += info.count * (now - lastSample);
+      }
+      lastSample = steady ? now : 0;
+      for (int i = 0; i < info.count; ++i)
+      {
+         RelayProp src;
+         uint64_t updated = relay_prop(net.get(), i, &src);
+         if (!updated)
+            break; // Don't render absent slots as balls at the origin.
+         const float *v = src.position, *q = src.rotation;
+         p.poses.push_back({{v[0], v[1], v[2]}, {q[0], q[1], q[2], q[3]}});
+         p.received.push_back(src.generation);
+         if (sample && updated > ticks[i])
+            ++updates;
+         ticks[i] = updated;
+      }
+      // The local player must keep receiving corrections even if the
+      // initial prop datagram was lost or the registry is still filling.
+      return true;
    }
 };
 struct Session
 {
    Config cfg;
-   Shared &shared;
-   Server server;
+   std::unique_ptr<Server> server;
    Client clients[N / 2];
    View view{};
-   Samples pings, confirmations, hitTimes;
+   Input controls{};
+   bool held = false, running = true, allJoined = false;
+   Samples pings, confirmations, hitTimes, hostTime;
    uint32_t seq = 0, confirmed = 0;
    Input pending[256]{};
    double sent[256]{};
-   sockaddr_in target;
-   double start = 0;
-   bool allJoined = false;
-   int duels = 0;
-   Session(const Config &c, Shared &s) : cfg(c), shared(s)
+   double start = 0, due = 0, simulationDue = 0, lastLog = 0, measure = 0;
+   fw_net_stats_t baseline{};
+   fw_random_stream_t propRng = fw_rng_stream(149, N);
+   int duels = 0, over = 0;
+   explicit Session(const Config &c) : cfg(c)
    {
-      target = cfg.host ? cfg.local : cfg.other;
       if (cfg.host)
-         server.socket.open(cfg.local);
+         server = std::make_unique<Server>(cfg);
       for (int i = 0; i < N / 2; i++)
          clients[i].init(2 * i + cfg.lane, cfg);
    }
@@ -231,38 +333,29 @@ struct Session
       confirmations.add(elapsed);
       view.confirmation = float(elapsed * 1000);
    }
-   void receive(Client &cl, Reader in, sockaddr_in src)
+   void receive(Client &cl)
    {
-      if (src.sin_addr.s_addr != target.sin_addr.s_addr || src.sin_port != target.sin_port)
-         return;
-      int kind, id;
+      fw_net_update(cl.net.get());
+      fw_net_message_t m;
+      while (fw_net_poll(cl.net.get(), &m))
+         if (m.kind == FW_NET_EVENT && cl.id < 2 && m.size == 4)
+         {
+            fw_net_buffer_t w{m.data, m.size, 0, false};
+            confirm(uint32_t(fw_net_get(&w, 4)));
+         }
       uint32_t ack;
-      if (!in.header(cfg.key, kind, id, ack) || id != cl.id || ack > seq)
+      RelayInfo info;
+      if (!cl.read(ack, info))
          return;
-      if (kind == PONG && id < 2 && !in.left && seq - ack < 256)
-      {
-         pings.add(seconds() - sent[ack % 256]);
-         return;
-      }
-      if (kind == SHOT && id < 2 && !in.left)
-      {
-         confirm(ack);
-         return;
-      }
-      if (kind != STATE)
-         return;
-      int online = in.u8();
-      float remote = in.f32();
-      Frame s;
-      if (!in.snapshot(s) || s.tick <= cl.state.tick || !(remote >= 0 && remote < 60000) || online > N)
-         return;
+      Frame &s = cl.incoming;
       if (cl.state.tick)
          cl.gaps += int((s.tick - cl.state.tick) / snapshotTicks) - 1;
       cl.snapshots++;
+      int id = cl.id;
       if (id < 2)
       {
-         if (online == N)
-            allJoined = true;
+         allJoined |= info.online == N;
+         pings.add(fw_net_stats(cl.net.get(), 0).rtt_ms / 1000.);
          const auto &a = s.a[id];
          if (a.kills != cl.state.a[id].kills && a.victim == 1 - id)
             duels++;
@@ -278,14 +371,12 @@ struct Session
          view.local.reconcile(cl.state.a[id], a, seq, ack, s.tick, pending, now);
          view.remote.push(s, now);
          view.gaps = cl.gaps;
-         view.peers = online;
-         view.peerRtt = remote;
-         std::lock_guard<std::mutex> lock(shared.mutex);
-         shared.view = view;
+         view.peers = info.online;
+         view.peerRtt = info.ping[1 - id];
       }
-      cl.state = s;
+      std::swap(cl.state, cl.incoming);
    }
-   void send(double due)
+   void send()
    {
       seq++;
       if (seq % 15 == 0)
@@ -299,13 +390,19 @@ struct Session
          if (cl.id >= 2 || cfg.autoPlay)
          {
             c = cl.brain.think(cl.id, cl.state, seq, cl.id < 2 && seq < 300);
+            if (cl.id < 2 && seq < FW_TICK_RATE && cl.state.a[cl.id].health)
+            {
+               V toward = V{DROP_CENTER.x, DROP_CENTER.z} - cl.state.a[cl.id].pos;
+               c.yaw = angle(toward);
+               c.pitch = atan2f(DROP_CENTER.y - EYE, toward.len());
+               c.fire = true;
+            }
          }
          else
          {
-            std::lock_guard<std::mutex> lock(shared.mutex);
-            c = shared.controls;
-            c.fire |= shared.held;
-            shared.controls.fire = false;
+            c = controls;
+            c.fire |= held;
+            controls.fire = false;
             c.seq = seq;
          }
          if (cl.id < 2)
@@ -314,93 +411,144 @@ struct Session
             sent[seq % 256] = seconds();
             if (cl.state.a[cl.id].health)
                view.local.advance(c, due);
-            std::lock_guard<std::mutex> lock(shared.mutex);
-            shared.view.local = view.local;
          }
-         Writer w;
-         w.header(cfg.key, COMMAND, cl.id, seq);
-         w.f32(view.median);
-         w.input(c);
-         cl.socket.sendTo(target, w);
+         uint8_t bytes[FW_NET_INPUT_BYTES];
+         size_t size = writeInput(bytes, cl.id, c);
+         fw_net_send_input(cl.net.get(), seq, bytes, size);
       }
    }
-   void pump(int timeout)
+   void begin()
    {
-      pollfd fds[1 + N / 2]{};
-      fds[0] = {server.socket.fd, POLLIN, 0};
-      for (int i = 0; i < N / 2; i++)
-         fds[i + 1] = {clients[i].socket.fd, POLLIN, 0};
-      int n = poll(fds, 1 + N / 2, timeout);
-      if (n < 0 && errno != EINTR)
-         check(n, "poll");
-      if (n <= 0)
-         return;
-      for (int i = 0; i <= N / 2; i++)
-         if (fds[i].revents & POLLIN)
-         {
-            for (int k = 0; k < 256; k++)
-            {
-               uint8_t data[1201];
-               sockaddr_in src{};
-               socklen_t len = sizeof src;
-               int bytes = recvfrom(fds[i].fd, data, sizeof data, 0, (sockaddr *)&src, &len);
-               if (bytes < 0)
-                  break;
-               Reader in{data, bytes};
-               if (!i)
-                  server.receive(cfg, in, src);
-               else
-                  receive(clients[i - 1], in, src);
-            }
-         }
-   }
-   bool run()
-   {
-      double due = start = seconds();
-      double lastLog = start;
-      printf("%s %s UDP %d\n", names[cfg.lane], cfg.host ? "hosting" : "joining", ntohs(target.sin_port));
+      due = lastLog = start = seconds();
+      // Offset the host's fixed step from its clients. Give their QUIC
+      // workers a quarter tick to deliver input without blocking rendering.
+      simulationDue = due + .25 / FW_TICK_RATE;
+      printf("%s %s QUIC %d\n", names[cfg.lane], cfg.host ? "hosting" : "joining", int(cfg.port));
       fflush(stdout);
-      while (shared.running)
+   }
+   // Fieldwork pumps on the main thread. Its I/O workers handle QUIC
+   // independently of the simulation and rendering cadence.
+   void pump()
+   {
+      double now = seconds();
+      if (cfg.duration && now - start >= cfg.duration)
       {
-         double now = seconds();
-         if (cfg.duration && now - start >= cfg.duration)
-            break;
-         if (now >= due)
+         running = false;
+         return;
+      }
+      if (server)
+         server->receive();
+      for (auto &cl : clients)
+         receive(cl);
+      if (now < due && (!server || now < simulationDue))
+         return;
+      if (cfg.watch)
+      {
+         pollfd life{STDIN_FILENO, POLLIN, 0};
+         if (poll(&life, 1, 0) > 0)
          {
-            // The SSH launcher owns the remote window. Exit if its pipe closes.
-            if (cfg.watch)
+            running = false;
+            return;
+         }
+      }
+      if (now >= due)
+      {
+         send();
+         due += 1. / FW_TICK_RATE;
+         if (now - due > .15)
+            due = now + 1. / FW_TICK_RATE;
+      }
+      if (server && now >= simulationDue)
+      {
+         if (cfg.autoPlay && cfg.initialProps > INITIAL_PROPS)
+            server->world.keepPropsMoving(propRng);
+         double before = seconds();
+         server->step();
+         simulationDue += 1. / FW_TICK_RATE;
+         if (now - simulationDue > .15)
+            simulationDue = due + .25 / FW_TICK_RATE;
+         if (cfg.autoPlay && server->online == N && seq > FW_TICK_RATE)
+         {
+            double elapsed = seconds() - before;
+            hostTime.add(elapsed);
+            over += elapsed > 1. / FW_TICK_RATE;
+            if (!measure)
             {
-               pollfd life{STDIN_FILENO, POLLIN, 0};
-               if (poll(&life, 1, 0) > 0)
-                  break;
-            }
-            send(due);
-            if (cfg.host)
-            {
-               pump(0);
-               server.step(cfg);
-            }
-            due += 1. / FW_TICK_RATE;
-            if (now - due > .15)
-               due = now;
-            if (now - lastLog >= 5)
-            {
-               printf("t=%.0f peers=%d snapshots=%d gaps=%d RTT_ms=%.2f p95=%.2f shot_ms=%.2f\n", now - start,
-                      view.peers, clients[0].snapshots, view.gaps, view.median, view.tail, view.confirmation);
-               fflush(stdout);
-               lastLog = now;
+               measure = seconds();
+               baseline = fw_net_stats(server->net.get(), 0);
+               server->compression = {};
             }
          }
-         pump(std::max(0, int(ceil((due - seconds()) * 1000))));
       }
-      shared.running = false;
+      if (now - lastLog >= 5 || seq % FW_TICK_RATE == 1)
+      {
+         for (auto &cl : clients)
+         {
+            auto status = fw_net_stats(cl.net.get(), 0);
+            if (status.state == FW_NET_FAILED)
+               throw std::runtime_error(status.reason);
+         }
+         if (now - lastLog >= 5)
+         {
+            printf("t=%.0f peers=%d snapshots=%d gaps=%d RTT_ms=%.2f p95=%.2f shot_ms=%.2f\n", now - start,
+                   view.peers, clients[0].snapshots, view.gaps, view.median, view.tail, view.confirmation);
+            fflush(stdout);
+            lastLog = now;
+         }
+      }
+   }
+   void waitUntil(double deadline)
+   {
+      while (running)
+      {
+         double wake = server ? std::min(due, simulationDue) : due;
+         double left = std::min(deadline, wake) - seconds();
+         if (left > 0)
+            std::this_thread::sleep_for(std::chrono::duration<double>(std::min(left, .002)));
+         if (seconds() >= deadline)
+            return;
+         pump();
+      }
+   }
+   bool report()
+   {
+      if (server && measure)
+      {
+         auto end = fw_net_stats(server->net.get(), 0);
+         double elapsed = seconds() - measure;
+         double tx = double(end.bytes_sent - baseline.bytes_sent) / elapsed;
+         double rx = double(end.bytes_received - baseline.bytes_received) / elapsed;
+         printf("traffic mode=%s seconds=%.3f down_Bps_per_peer=%.1f up_Bps_per_peer=%.1f server_Bps=%.1f\n",
+                cfg.raw ? "raw" : "compact", elapsed, tx / N, rx / N, tx);
+         if (cfg.lz4)
+            lz4_print(&server->compression);
+      }
+      const auto &first = clients[0];
+      printf("freshness prop_updates_per_second=%.2f samples=%llu possible=%llu\n",
+             first.propSeconds ? first.updates / first.propSeconds : 0.,
+             (unsigned long long)first.updates, (unsigned long long)first.possible);
       if (cfg.host)
-         server.report();
+      {
+         server->report();
+         if (hostTime.count)
+            printf("server_ms count=%zu p50=%.3f p95=%.3f p99=%.3f over=%d\n", hostTime.count,
+                   hostTime.p(.5), hostTime.p(.95), hostTime.p(.99), over);
+      }
       bool ok = allJoined && confirmations.count > 0;
       for (auto &cl : clients)
       {
-         printf("%s snapshots=%d gaps=%d\n", names[cl.id], cl.snapshots, cl.gaps);
-         ok &= cl.snapshots > 0;
+         printf("%s snapshots=%d gaps=%d props=%d drops=%u\n", names[cl.id], cl.snapshots, cl.gaps,
+                cl.state.props.count(), cl.state.props.spawns);
+         const auto &p = cl.state.props;
+         ok &= cl.snapshots > 0 && cl.updates > 0;
+         ok &= cfg.initialProps == INITIAL_PROPS ? p.spawns > 0 && p.count() > INITIAL_PROPS
+                                                 : p.count() == cfg.initialProps;
+         for (int i = 0; i < p.count(); ++i)
+         {
+            const auto &pose = p.poses[i];
+            ok &= cl.ticks[i] && std::isfinite(pose.pos.dot(pose.pos)) &&
+                  fabsf(pose.rot.dot(pose.rot) - 1) < .01f;
+         }
       }
       printf("%s %s all16=%d human_kills=%d rtt_n=%zu p50=%.3f p95=%.3f p99=%.3f max=%.3f shot_n=%zu "
              "p50=%.3f p95=%.3f max=%.3f hit_n=%zu p50=%.3f p95=%.3f max=%.3f\n",

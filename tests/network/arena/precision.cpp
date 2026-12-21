@@ -1,9 +1,37 @@
-#include "wire.h"
+#include "precision.h"
+#include "world.h"
+#include <arpa/inet.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <csignal>
 #include <poll.h>
+#include <string>
+#include <sys/socket.h>
+#include <unistd.h>
 using namespace relay;
+
+static sockaddr_in address(const char *ip, int port)
+{
+   sockaddr_in s{};
+   s.sin_family = AF_INET;
+   s.sin_port = htons(port);
+   if (inet_pton(AF_INET, ip, &s.sin_addr) != 1)
+      throw std::runtime_error("expected IPv4 address");
+   return s;
+}
+static void check(int code, const char *op)
+{
+   if (code < 0)
+      throw std::runtime_error(std::string(op) + ": " + strerror(errno));
+}
+static int bound(sockaddr_in addr)
+{
+   int fd = socket(AF_INET, SOCK_STREAM, 0);
+   check(fd, "socket");
+   check(bind(fd, (sockaddr *)&addr, sizeof addr), "bind");
+   return fd;
+}
 
 // Compare decoded bits to a locally generated reference, including NaN payloads.
 // Then compare computations independently of the serialization check.
@@ -24,23 +52,26 @@ static int probe(int fd, bool host)
    timeval timeout{8, 0};
    check(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout), "receive timeout");
    check(setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout), "send timeout");
-   uint8_t incoming[1200];
-   auto exchange = [&](const Writer &w)
+   uint8_t outgoing[1200], incoming[sizeof outgoing];
+   auto exchange = [&](const FloatBlock &w)
    {
+      if (w.bytes.bad)
+         throw std::length_error("precision block overflow");
+      size_t size = w.bytes.pos;
       for (int pass = 0; pass < 2; pass++)
       {
          bool sending = (pass == int(host));
-         int n = 0;
-         while (n < w.n)
+         size_t n = 0;
+         while (n < size)
          {
-            ssize_t k = sending ? send(fd, w.data + n, w.n - n, 0) : recv(fd, incoming + n, w.n - n, 0);
+            ssize_t k = sending ? send(fd, w.bytes.data + n, size - n, 0) : recv(fd, incoming + n, size - n, 0);
             check(k, "exchange");
             if (!k)
                throw std::runtime_error("early disconnect");
             n += k;
          }
       }
-      return Reader{incoming, w.n};
+      return FloatBlock(incoming, size);
    };
    const uint32_t edges32[] = {0,          0x80000000, 1,          0x80000001, 0x007fffff,
                                0x00800000, 0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000,
@@ -62,7 +93,7 @@ static int probe(int fd, bool host)
    int bad32 = 0, bad64 = 0;
    for (int i = 0; i < 1024; ++i)
    {
-      Writer out;
+      FloatBlock out(outgoing, sizeof outgoing);
       uint32_t f[64];
       uint64_t d[64];
       for (int j = 0; j < 64; j++)
@@ -85,12 +116,13 @@ static int probe(int fd, bool host)
          bad32 += bits<uint32_t>(in.f32()) != f[j];
          bad64 += bits<uint64_t>(in.f64()) != d[j];
       }
+      in.finish();
    }
    V p{};
    Delta direction, position;
    for (int i = 0; i < 600; i++)
    {
-      Writer out;
+      FloatBlock out(outgoing, sizeof outgoing);
       // 36,000 60 Hz steps. Curving inputs exercise trig, normalization,
       // accumulation and the same wall collisions as the live clients.
       for (int j = 0; j < 60; j++)
@@ -107,9 +139,11 @@ static int probe(int fd, bool host)
          out.f32(p.x);
          out.f32(p.z);
       }
-      Reader here{out.data, out.n}, there = exchange(out);
+      FloatBlock here(outgoing, out.bytes.pos), there = exchange(out);
       for (int j = 0; j < 240; j++)
          (j % 4 < 2 ? direction : position).add(here.f32(), there.f32());
+      here.finish();
+      there.finish();
    }
    printf("binary32_errors=%d/65536 binary64_errors=%d/65536 direction_different=%d/72000 max_abs=%.10g "
           "position_different=%d/72000 max_axis_m=%.10g\n",
@@ -125,7 +159,7 @@ try
    bool host = std::string(argv[1]) == "host";
    int port = atoi(argv[4]);
    sockaddr_in peer = address(argv[3], port);
-   int fd = bound(address(argv[2], host ? port : 0), SOCK_STREAM);
+   int fd = bound(address(argv[2], host ? port : 0));
    if (host)
    {
       check(listen(fd, 1), "listen");

@@ -11,44 +11,40 @@ static void packets()
    c.f = 1;
    c.view = 227;
    c.active = c.fire = true;
-   Writer w;
-   w.input(c);
+   fw_net_message_t m{};
+   m.tick = 123;
+   uint8_t data[FW_NET_INPUT_BYTES];
+   size_t n = writeInput(data, 3, c);
+   memcpy(m.data, data, n);
    Input decoded{};
-   for (int n = 0; n < w.n; n++)
-   {
-      Reader shortPacket{w.data, n};
-      assert(!shortPacket.input(decoded));
-   }
-   Reader in{w.data, w.n};
-   assert(in.input(decoded));
+   int id;
+   for (m.size = 0; m.size < n; ++m.size)
+      assert(!readInput(m, id, decoded));
+   assert(readInput(m, id, decoded) && id == 3 && decoded.seq == 123);
    assert(decoded.yaw == c.yaw && decoded.pitch == c.pitch && decoded.r == -1 && decoded.view == 227 &&
           decoded.active && decoded.fire);
+   m.data[0] = N;
+   assert(!readInput(m, id, decoded));
+   m.data[0] = 3;
+   m.data[n - 1] = 4;
+   assert(!readInput(m, id, decoded));
    for (float f : {NAN, INFINITY, -INFINITY, 10.f})
    {
       c.yaw = f;
-      Writer bad;
-      bad.input(c);
-      Reader r{bad.data, bad.n};
-      assert(!r.input(decoded));
+      writeInput(data, 3, c);
+      memcpy(m.data, data, n);
+      assert(!readInput(m, id, decoded));
    }
-   Frame s{}, other{};
-   s.tick = 123;
-   s.a[15].pos = {1.235f, -.25f};
-   s.a[15].health = 99;
-   Writer wire;
-   wire.snapshot(s);
-   for (int n = 0; n < wire.n; n++)
-   {
-      Reader truncated{wire.data, n};
-      assert(!truncated.snapshot(other));
-   }
-   Reader read{wire.data, wire.n};
-   assert(read.snapshot(other) && other.a[15].pos.x == 1.235f && other.a[15].health == 99);
-   s.a[2].pos.x = NAN;
-   Writer bad;
-   bad.snapshot(s);
-   Reader invalid{bad.data, bad.n};
-   assert(!invalid.snapshot(other));
+}
+static void compression()
+{
+   Lz4Report report{};
+   uint8_t payload[FW_NET_PAYLOAD]{};
+   lz4_record(&report, payload, 1);
+   assert(report.packed == 2 && !report.compressed);
+   lz4_record(&report, payload, sizeof(payload));
+   assert(report.packets == 2 && report.compressed == 1);
+   assert(report.raw == 1 + sizeof(payload) && report.packed < report.raw);
 }
 static void combat()
 {
@@ -96,6 +92,173 @@ static void combat()
    for (int i = 0; i < 90; i++)
       move(pos, step);
    assert(pos.z > 3 && pos.z < 3.3f);
+}
+
+static void growProps()
+{
+   World w;
+   Input cmd[N]{};
+   w.step(cmd);
+   for (int i = 0; i <= DEFAULT_PROPS - INITIAL_PROPS; ++i)
+   {
+      w.drop();
+      w.step(cmd);
+   }
+   assert(w.now.props.count() == DEFAULT_PROPS);
+   assert(w.now.props.generation(INITIAL_PROPS) == 2);
+   assert(w.now.props.generation(INITIAL_PROPS + 1) == 1);
+   // Match metadata can arrive ahead of a slot's replacement.
+   Props lagged = w.now.props;
+   lagged.received.resize(lagged.count(), 1);
+   assert(lagged.generation(INITIAL_PROPS) == 1);
+}
+
+static void propCombat()
+{
+   World w;
+   w.now.props.limit = 48;
+   Input cmds[N]{};
+   for (int i : {0, 1})
+   {
+      cmds[i].active = cmds[i].fire = true;
+      cmds[i].yaw = i ? PI : 0;
+      cmds[i].pitch = atan2f(DROP_CENTER.y - EYE, 17);
+   }
+   for (int tick = 0; tick < 9; ++tick)
+      w.step(cmds);
+   auto &p = w.now.props;
+   assert(p.spawns == 2 && p.lastDrop == 9 && p.count() == INITIAL_PROPS + 2);
+   float height = p.poses[INITIAL_PROPS].pos.y;
+   assert(height > 4 && height < DROP_CENTER.y - DROP_HALF);
+   for (int tick = 0; tick < 8; ++tick)
+      w.step(cmds);
+   assert(p.spawns == 2 && p.poses[INITIAL_PROPS].pos.y < height);
+   assert(traceShot({}, forward(0), MAX_PITCH, p).dispenser);
+   // From outside the east block the close shooter is blocked, the distant one sees over it.
+   assert(!traceShot({8, 0}, {-1, 0}, atan2f(DROP_CENTER.y - EYE, 8), p).dispenser);
+   assert(traceShot({16, 0}, {-1, 0}, atan2f(DROP_CENTER.y - EYE, 16), p).dispenser);
+   for (int tick = 0; tick < 250; ++tick)
+      w.step(cmds);
+   assert(p.count() == p.limit && int(p.spawns) > p.slots());
+   for (const auto &pose : p.poses)
+      assert(pose.pos.y >= 0 && fabsf(pose.pos.x) <= WALL && fabsf(pose.pos.z) <= WALL);
+
+   for (int i : {0, CRATES, INITIAL_PROPS})
+   {
+      World arena;
+      int id = i == CRATES ? 1 : 0;
+      float side = id ? -1 : 1;
+      Input inputs[N]{};
+      auto &c = inputs[id];
+      c.active = true;
+      c.yaw = id ? PI : 0;
+      auto &props = arena.now.props;
+      if (i == INITIAL_PROPS)
+         arena.drop();
+      auto &pose = props.poses[i];
+      pose.pos = {0, propExtent(i), side * 14};
+      arena.physics.reset(i, pose, {});
+      for (int tick = 0; tick < 20; ++tick)
+         arena.step(inputs);
+      c.f = 1;
+      for (int tick = 0; tick < 25; ++tick)
+         arena.step(inputs);
+      assert(side * pose.pos.z < 13.6f); // kinematic player contact
+      c.f = 0;
+      pose = {{.18f, propExtent(i), side * 10}, {}};
+      arena.physics.reset(i, pose, {});
+      c.pitch = atan2f(pose.pos.y - EYE, fabsf(pose.pos.z - arena.now.a[id].pos.z));
+      c.fire = true;
+      arena.step(inputs);
+      assert(side * pose.pos.z < 9.92f && pose.pos.y > propExtent(i));
+      assert(fabsf(pose.rot.w) < .999999f);
+   }
+}
+
+static void propHistory()
+{
+   World w;
+   Input inputs[N]{};
+   inputs[0].active = true;
+   for (int tick = 0; tick < 10; ++tick)
+      w.step(inputs);
+   auto &p = w.now.props;
+   p.limit = 48;
+   const uint32_t drops = p.slots();
+   for (uint32_t i = 0; i < drops; ++i)
+   {
+      w.drop();
+      for (int n = 0; n < 9; ++n)
+         w.step(inputs);
+   }
+   uint32_t tick = w.now.tick;
+   Frame &past = w.history[tick % HISTORY];
+   past.props.poses[INITIAL_PROPS].pos = {0, EYE, 14};
+   w.step(inputs);
+   w.drop();
+   auto &ball = p.poses[INITIAL_PROPS];
+   ball.pos = {5, .5f, 15};
+   w.physics.reset(INITIAL_PROPS, ball, {});
+   inputs[0].view = tick;
+   inputs[0].fire = true;
+   w.step(inputs);
+   assert(fabsf(ball.pos.z - 15) < .001f); // delayed shot saw the previous occupant
+
+   RemoteMotion remote;
+   past.props.poses[0].rot = {0, 0, 0, -1};
+   remote.push(past, 0);
+   remote.push(w.now, .04);
+   Props before = remote.sampleProps(tick + .5), after = remote.sampleProps(tick + 1);
+   assert(before.poses[INITIAL_PROPS].pos.z == 14 && before.spawns == drops);
+   assert(after.poses[INITIAL_PROPS].pos.z == ball.pos.z && after.spawns == drops + 1);
+   assert(fabsf(after.poses[0].rot.w) > .99f);
+
+   // The new drop count may arrive one publication before the new pose.
+   // Never interpolate between two different occupants of that slot.
+   Frame lagged = past;
+   lagged.tick = tick + 2;
+   lagged.props.lastDrop = tick + 1;
+   lagged.props.spawns = drops + 1;
+   lagged.props.received.resize(lagged.props.count(), 1);
+   Frame caughtUp = w.now;
+   caughtUp.tick = tick + 4;
+   RemoteMotion sparse;
+   sparse.push(lagged, .1);
+   sparse.push(caughtUp, .13);
+   auto middle = sparse.sampleProps(tick + 3).poses[INITIAL_PROPS];
+   assert(middle.pos.x == ball.pos.x && middle.pos.z == ball.pos.z);
+}
+
+static void propBlocking()
+{
+   World w;
+   Input cmd[N]{};
+   cmd[0].active = cmd[1].active = true;
+   for (int t = 0; t < 100; ++t)
+      w.step(cmd);
+   // The ball has moved sideways since the client aimed. Its recorded pose
+   // still shields the opponent, and the impulse goes to the live ball.
+   auto &ball = w.now.props.poses[CRATES];
+   ball.pos = {2, EYE, 9};
+   w.physics.reset(CRATES, ball, {});
+   w.history[100 % HISTORY].props.poses[CRATES].pos = {0, EYE, 9};
+   cmd[0].view = 100;
+   cmd[0].fire = true;
+   w.step(cmd);
+   assert(w.now.a[1].health == 100 && ball.pos.z < 8.9f);
+   // A closer player wins the same ray. The box beyond doesn't trigger.
+   w.now.a[1].pos = {0, 15.8f};
+   cmd[0].view = 0;
+   cmd[0].pitch = atan2f(DROP_CENTER.y - EYE, 17);
+   w.shoot(0, cmd[0]);
+   assert(w.now.a[1].health < 100 && !w.now.props.spawns);
+
+   // A rotated corner sticks out past the unrotated half extent.
+   Pose crate{{.75f, EYE, 5}, {0, sinf(PI / 8), 0, cosf(PI / 8)}};
+   Ray ray{{0, EYE, 10}, {0, 0, -1}};
+   assert(ray.prop(0, crate, 10) < 5);
+   crate.rot = {};
+   assert(ray.prop(0, crate, 10) == 10);
 }
 
 static void prediction()
@@ -206,8 +369,13 @@ static void remoteMotion()
 int main()
 {
    packets();
+   compression();
    combat();
+   growProps();
+   propCombat();
+   propHistory();
+   propBlocking();
    prediction();
    remoteMotion();
-   puts("Codec, combat, delayed acknowledgements, camera corrections and remote interpolation passed");
+   puts("Input, LZ4, combat, prop physics, prediction and interpolation passed");
 }

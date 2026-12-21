@@ -153,5 +153,34 @@ struct RemoteMotion
       }
       return 0;
    }
+   Props sampleProps(double at) const
+   {
+      unsigned i = head;
+      for (unsigned n = 1; n < count; ++n)
+      {
+         const Frame &to = frames[i];
+         i = (i + std::size(frames) - 1) % std::size(frames);
+         const Frame &from = frames[i];
+         if (at < from.tick && n + 1 < count)
+            continue;
+         float u = float(clamp((at - from.tick) / (to.tick - from.tick), 0., 1.));
+         // Change occupants at the drop, never sweep a recycled ball across the room.
+         Props result = at >= to.props.lastDrop ? to.props : from.props;
+         int common = std::min(from.props.count(), to.props.count());
+         for (int j = 0; j < common; ++j)
+         {
+            if (from.props.generation(j) != to.props.generation(j))
+               continue;
+            const Pose &a = from.props.poses[j], &b = to.props.poses[j];
+            Pose &p = result.poses[j];
+            p.pos = a.pos + (b.pos - a.pos) * u;
+            float v = a.rot.dot(b.rot) < 0 ? -u : u;
+            p.rot = Quat{a.rot.x * (1 - u) + b.rot.x * v, a.rot.y * (1 - u) + b.rot.y * v,
+                         a.rot.z * (1 - u) + b.rot.z * v, a.rot.w * (1 - u) + b.rot.w * v}.normalized();
+         }
+         return result;
+      }
+      return latest().props;
+   }
 };
 } // namespace relay
