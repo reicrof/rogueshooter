@@ -8,7 +8,9 @@ enum
    BURRLINGS = 4,
    RAGWING = BURRLINGS,
    MINION_TYPES,
-   ROOSTS = 9
+   ROOSTS = 9,
+   BURR_SCALE = 4,
+   WING_SCALE = 2
 };
 typedef enum
 {
@@ -42,6 +44,16 @@ typedef struct
    uint64_t struck;
    bool released;
 } Minion;
+
+static inline float minion_scale(unsigned breed)
+{
+   return breed == RAGWING ? WING_SCALE : BURR_SCALE;
+}
+
+static inline fw_vec3_t minion_center(const Minion *b)
+{
+   return fw_add(b->feet, fw_vec3(0, .115f * minion_scale(b->breed), 0));
+}
 
 typedef struct
 {
@@ -115,10 +127,10 @@ typedef struct
    Habitat *habitat;
    Arsenal arsenal;
    bool show_colliders, pacified;
-   const fw_audio_clip_t *wing_burst;
+   const fw_audio_clip_t *impact_sound;
    GibRig rigs[MINION_TYPES];
    const fw_animated_model_t *model[BURRLINGS];
-   const fw_animation_clip_t *motion[BURRLINGS][BEHAVIORS], *burst[BURRLINGS];
+   const fw_animation_clip_t *motion[BURRLINGS][BEHAVIORS];
    const fw_part_t *parts[MINION_TYPES][GIB_MESHES];
 } Station;
 

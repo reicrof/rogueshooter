@@ -23,7 +23,7 @@ static bool blocked(const RelayEncounter *e, fw_vec3_t p, fw_vec3_t d, float h, 
 {
    for (int i = -1; i <= 1; i++)
    {
-      fw_vec3_t start = fw_add(p, fw_vec3(d.z * i * .173f, h, -d.x * i * .173f));
+      fw_vec3_t start = fw_add(p, fw_vec3(d.z * i * .35f, h, -d.x * i * .35f));
       fw_ray_hit_t hit = fw_physics_ray_fixed(e->world, start, d, range);
       if (hit.body && hit.normal.y < .63f)
          return true;
@@ -56,7 +56,7 @@ static void tick_one(Station *s, Minion *b, fw_vec3_t player, unsigned index)
    float distance = length_xz(d);
    d.y = 0;
    d = distance > .001f ? fw_scale(d, 1 / distance) : fw_vec3(0, 0, 1);
-   bool visible = sight(e, fw_add(b->feet, up(.34f)), player);
+   bool visible = sight(e, fw_add(b->feet, up(.68f)), player);
    bool flying = b->behavior == VAULT || b->behavior == LEAP;
    if (!flying)
    {
@@ -94,10 +94,10 @@ static void tick_one(Station *s, Minion *b, fw_vec3_t player, unsigned index)
                continue;
             fw_vec3_t away = fw_sub(b->feet, other->feet);
             float n = length_xz(away);
-            if (n < .78f && n > .001f && fabsf(away.y) < .47f)
+            if (n < 1.32f && n > .001f && fabsf(away.y) < .94f)
             {
                away.y = 0;
-               d = fw_add(d, fw_scale(away, (.78f - n) * 1.65f / n));
+               d = fw_add(d, fw_scale(away, (1.32f - n) * 1.65f / n));
             }
          }
          d = fw_scale(d, 1 / fmaxf(.1f, length_xz(d)));
@@ -108,8 +108,8 @@ static void tick_one(Station *s, Minion *b, fw_vec3_t player, unsigned index)
          if (blocked(e, b->feet, d, .105f, .65f))
          {
             fw_vec3_t landing = fw_add(fw_add(b->feet, fw_scale(d, 1.45f)), up(.78f));
-            bool clear = !blocked(e, b->feet, d, .67f, 1.5f) && !blocked(e, b->feet, d, 1.06f, 1.5f) &&
-                         sight(e, fw_add(b->feet, up(.05f)), fw_add(b->feet, up(1.16f))) &&
+            bool clear = !blocked(e, b->feet, d, .67f, 1.5f) && !blocked(e, b->feet, d, 1.5f, 1.5f) &&
+                         sight(e, fw_add(b->feet, up(.05f)), fw_add(b->feet, up(1.6f))) &&
                          fw_physics_ray_fixed(e->world, landing, up(-1), 1.8f).body;
             if (clear && fabsf(vy) < .01f && now >= b->ready)
             {
@@ -136,7 +136,7 @@ static void tick_one(Station *s, Minion *b, fw_vec3_t player, unsigned index)
          if (age < 21)
             return;
          // Commit to a trajectory. The player can sidestep once the eye flashes.
-         b->velocity = fw_scale(d, fminf(5.8f, fmaxf(0, distance - .36f) * 2.55f));
+         b->velocity = fw_scale(d, fminf(5.8f, fmaxf(0, distance - .65f) * 2.55f));
          b->velocity.y = 5.05f;
          b->bit = false;
          change(b, LEAP, now);
@@ -149,14 +149,14 @@ static void tick_one(Station *s, Minion *b, fw_vec3_t player, unsigned index)
    if (speed > .001f)
    {
       fw_vec3_t heading = fw_scale(move, 1 / speed);
-      float look = .215f + dt * speed;
+      float look = .43f + dt * speed;
       fw_vec3_t next = fw_add(b->feet, fw_scale(move, dt));
       fw_ray_hit_t floor = fw_physics_ray_fixed(e->world, fw_add(next, up(.12f)), up(-1), 2.2f);
-      if (floor.body && !blocked(e, b->feet, heading, .095f, look) && !blocked(e, b->feet, heading, .397f, look))
+      if (floor.body && !blocked(e, b->feet, heading, .095f, look) && !blocked(e, b->feet, heading, .79f, look))
          b->feet = next;
    }
    b->velocity.y += fw_physics_gravity(e->world).y * dt;
-   if (b->velocity.y > 0 && !sight(e, fw_add(b->feet, up(.41f)), fw_add(b->feet, up(.45f + b->velocity.y * dt))))
+   if (b->velocity.y > 0 && !sight(e, fw_add(b->feet, up(.82f)), fw_add(b->feet, up(.90f + b->velocity.y * dt))))
       b->velocity.y = 0;
    fw_ray_hit_t floor =
        fw_physics_ray_fixed(e->world, fw_add(b->feet, up(.13f)), up(-1), .16f + fabsf(b->velocity.y) * dt);
@@ -171,7 +171,7 @@ static void tick_one(Station *s, Minion *b, fw_vec3_t player, unsigned index)
    }
    else
       b->feet.y += b->velocity.y * dt;
-   if (b->behavior == LEAP && !b->bit && distance < .86f && fabsf(player.y - b->feet.y - .25f) < .8f && visible)
+   if (b->behavior == LEAP && !b->bit && distance < 1.08f && fabsf(player.y - b->feet.y - .46f) < .8f && visible)
    {
       b->bit = true;
       minion_bite(r, 10);
@@ -213,8 +213,8 @@ void pursuit_step(fw_game_t *game)
          if (b->behavior == CHASING)
          {
             // The planted tripod in movement.py travels 292 mm per cycle
-            // before the export scale and the station's 2x model scale.
-            b->stride += length_xz(fw_sub(b->feet, b->previous)) / (.292f * .69f * 2);
+            // before the export scale and the station's model scale.
+            b->stride += length_xz(fw_sub(b->feet, b->previous)) / (.292f * .69f * BURR_SCALE);
             if (b->stride >= 1)
             {
                b->stride -= 1;

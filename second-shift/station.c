@@ -4,7 +4,6 @@
 #include <string.h>
 
 static const char *const breeds[BURRLINGS] = {"Briar", "Ripsaw", "Hoarfrost", "Nightbloom"};
-static const float scale = 2.f;
 const Destination destinations[DISTRICTS] = {
     {"Second Shift", "second-shift", SHIFT_MAP},
     {"Saltworks", "saltworks", "assets/maps/saltworks.glb"},
@@ -13,8 +12,8 @@ const Destination destinations[DISTRICTS] = {
 
 static const Roost platform[ROOSTS] = {
     {0, {-.43f, 0, 6.18f}, .14f, ""},
-    {1, {-6.05f, .8575f, -13.81f}, 1.02f, ""},
-    {2, {-11.28f, 0, -24.94f}, 1.09f, "Turbine Hall"},
+    {1, {-6.25f, .8575f, -13.81f}, 1.02f, ""},
+    {2, {-10.98f, 0, -24.94f}, 1.09f, "Turbine Hall"},
     {3, {.31f, 0, -53.8f}, -.1f, "Freight Quay"},
     {2, {-1.19f, 0, 3.20f}, .21f, ""},
     {1, {.83f, 0, 2.62f}, -.16f, ""},
@@ -171,9 +170,9 @@ static bool start(fw_game_t *g)
       return false;
    if (s->shift.relay.audio)
    {
-      s->wing_burst = fw_audio_load_wav(s->shift.relay.audio, "assets/audio/ragwing-burst.wav");
-      if (!s->wing_burst)
-         fw_log(FW_LOG_WARNING, "station", "Ragwing audio unavailable: %s", fw_audio_error());
+      s->impact_sound = fw_audio_load_wav(s->shift.relay.audio, "assets/audio/ragwing-burst.wav");
+      if (!s->impact_sound)
+         fw_log(FW_LOG_WARNING, "station", "Burst audio unavailable: %s", fw_audio_error());
    }
    for (unsigned i = 0; i < MINION_TYPES; i++)
    {
@@ -191,9 +190,6 @@ static bool start(fw_game_t *g)
          for (unsigned j = 0; j < BEHAVIORS; j++)
             if (!(s->motion[i][j] = fw_model_clip(s->model[i], clips[j])))
                return false;
-         s->burst[i] = fw_model_clip(s->model[i], "Burst");
-         if (!s->burst[i])
-            return false;
          snprintf(path, sizeof path, "assets/burrlings/gibs/%s.glb", breeds[i]);
       }
       const fw_part_library_t *lib = fw_renderer_load_parts(g->renderer, path);
@@ -275,12 +271,28 @@ static void burst(Station *s, unsigned i)
    uint32_t seed = (uint32_t)(s->shift.relay.seed + b->struck * 7919 + i);
    b->released = true;
    gibs_spawn_at(&effect->visual, b->breed, b->feet, b->yaw, b->feet.y, b->impact, seed, rig->pivot);
+   float scale = minion_scale(b->breed);
    gibs_scale(&effect->visual, b->feet, scale);
    if (b->breed == RAGWING)
-   {
       ragwing_burst(s, b, i, scale, &effect->visual);
-      gibs_splash(&effect->visual, b->impact, seed);
+   else
+   {
+      // Keep the pounce momentum and clear the larger shell on impact.
+      fw_vec3_t carry = fw_scale(b->velocity, .32f);
+      for (unsigned j = 0; j < effect->visual.count; j++)
+      {
+         Gib *piece = &effect->visual.pieces[j];
+         fw_vec3_t dir = piece->axis;
+         if (j < GIB_COUNT)
+         {
+            dir = fw_sub(piece->pose.origin, minion_center(b));
+            dir = fw_scale(dir, 1 / fmaxf(.05f, sqrtf(fw_dot(dir, dir))));
+         }
+         float speed = j >= GIB_COUNT ? 1.5f : j == GIB_EYE ? 1.1f : 2.4f;
+         piece->velocity = fw_add(piece->velocity, fw_add(carry, fw_scale(dir, speed)));
+      }
    }
+   gibs_splash(&effect->visual, b->impact, seed);
    if (!fragments_release(h->physics, effect, rig))
       fw_log(FW_LOG_WARNING, "station", "Debris unavailable, continuing with spray only");
 }
@@ -305,33 +317,25 @@ static void update(fw_game_t *g, bool paused)
       return;
 
    Habitat *h = s->habitat;
-   // Release flyers before this tick's physics so even the first hit frame shows separation.
+   // Release before this tick's physics so even the first hit frame shows separation.
    float gain = 0;
    for (unsigned i = 0; i < ROOSTS; i++)
    {
       const Minion *b = &h->animals[i];
-      if (b->breed != RAGWING || !b->struck || b->released)
+      if (!b->struck || b->released)
          continue;
       burst(s, i);
       // One voice for simultaneous kills. Fade beyond eight metres.
       fw_vec3_t offset = fw_sub(b->feet, fw_game_play_view(g, 1).camera.eye);
       gain = fmaxf(gain, .72f * 8 / fmaxf(8, sqrtf(fw_dot(offset, offset))));
    }
-   if (gain > 0 && s->wing_burst)
-      fw_audio_play(relay->audio, 0, s->wing_burst, gain, false);
+   if (gain > 0 && s->impact_sound)
+      fw_audio_play(relay->audio, 0, s->impact_sound, gain, false);
 
    _Static_assert(GIB_HZ % FW_TICK_RATE == 0, "whole physics substeps required");
    for (unsigned i = 0; i < GIB_HZ / FW_TICK_RATE; i++)
       fragments_step(h->physics, fw_physics_gravity(relay->encounter->world), h->effects, ROOSTS);
 
-   // Ground creatures still hand off at the end of their authored Burst clip.
-   for (unsigned i = 0; i < ROOSTS; i++)
-   {
-      const Minion *b = &h->animals[i];
-      if (b->breed < BURRLINGS && b->struck && !b->released &&
-          (r->time.game_ticks - b->struck) * FW_TICK_DT >= s->burst[b->breed]->duration)
-         burst(s, i);
-   }
    pursuit_step(g);
 }
 
@@ -365,7 +369,7 @@ static fw_model_instance_t stance(
       {
          float air = b->previous_flight + (b->flight - b->previous_flight) * alpha;
          seconds = clip->duration * (.35f + .42f * air);
-         feet.y -= scale * .69f * .195f * 4 * air * (1 - air);
+         feet.y -= BURR_SCALE * .69f * .195f * 4 * air * (1 - air);
          break;
       }
       case RECOVER:
@@ -376,7 +380,7 @@ static fw_model_instance_t stance(
    }
    fw_animation_player_t player;
    fw_animation_play(&player, clip, 1, state <= CHASING);
-   return fw_animation_pose(&player, seconds, feet, yaw, scale);
+   return fw_animation_pose(&player, seconds, feet, yaw, BURR_SCALE);
 }
 
 static fw_model_instance_t
@@ -384,16 +388,6 @@ animal_pose(const Station *s, const Minion *b, unsigned index, uint64_t tick, fl
 {
    float age = tick - b->since + alpha;
    fw_model_instance_t pose = stance(s, b, index, b->behavior, age, alpha, feet, yaw);
-   if (b->struck)
-   {
-      fw_animation_player_t player;
-      const fw_animation_clip_t *clip = s->burst[b->breed];
-      fw_animation_play(&player, clip, 1, false);
-      float t = (tick - b->struck + alpha) * FW_TICK_DT;
-      pose = fw_animation_pose(&player, t, feet, yaw, scale);
-      pose.highlight = .81f * fminf(1, t / clip->duration);
-      return pose;
-   }
    if (b->behavior == WINDUP)
       pose.highlight = -fminf(1, age / 13);
    if (b->behavior == LEAP)
@@ -434,6 +428,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    for (unsigned i = 0; i < ROOSTS; i++)
    {
       const Minion *b = &s->habitat->animals[i];
+      float scale = minion_scale(b->breed);
       fw_vec3_t feet = b->struck ? b->feet : fw_lerp(b->previous, b->feet, ctx->alpha);
       fw_vec3_t offset = fw_sub(ctx->view->camera.eye, feet);
       bool nearby = fw_dot(offset, offset) < 36.f;

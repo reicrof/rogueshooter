@@ -199,8 +199,9 @@ static void step_charge(Station *s, uint64_t tick)
          for (unsigned i = 0; i < ROOSTS; i++)
          {
             Minion *b = &s->habitat->animals[i];
-            fw_vec3_t d = fw_sub(fw_add(b->feet, fw_vec3(0, .24f, 0)), c->position);
-            if (!b->struck && !b->released && fw_dot(d, d) < .13f)
+            fw_vec3_t d = fw_sub(minion_center(b), c->position);
+            float radius = .145f * minion_scale(b->breed) + .07f;
+            if (!b->struck && !b->released && fw_dot(d, d) < radius * radius)
                c->detonate = tick;
          }
          for (unsigned i = 0; i < e->level.warden_count; i++)
@@ -235,7 +236,7 @@ static void step_charge(Station *s, uint64_t tick)
          if (b->struck || b->released || b->room != e->run.room)
             continue;
          id = b->id;
-         p = fw_add(b->feet, fw_vec3(0, .24f, 0));
+         p = minion_center(b);
       }
       else
       {
@@ -271,7 +272,7 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
       fw_entity_ref_t ref = fw_entity_lookup(g->entities, center);
       fw_vec3_t p;
       if (ref.kind == STATION_MINION && ref.object)
-         p = fw_add(((Minion *)ref.object)->feet, fw_vec3(0, .24f, 0));
+         p = minion_center(ref.object);
       else if (ref.kind == RELAY_WARDEN)
          p = fw_entity_position(g->entities, center);
       else

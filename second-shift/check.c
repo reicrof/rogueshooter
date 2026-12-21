@@ -180,7 +180,7 @@ static void walk_and_shoot(fw_game_t *g, float dx, float dz, bool walk)
          if (b->struck || b->released || b->room != r->room || b->behavior == WATCHING)
             continue;
          id = b->id;
-         pos = fw_add(b->feet, fw_vec3(0, .23f, 0));
+         pos = minion_center(b);
       }
       else
       {
@@ -383,14 +383,14 @@ static fw_camera_t impact_camera(const fw_game_t *g, float alpha)
    {
       fw_vec3_t eye, at;
    } views[] = {
-       {{-.88f, .68f, 8.23f}, {-.43f, .23f, 6.18f}},
-       {{-5.35f, 1.68f, -11.47f}, {-6.05f, 1.08f, -13.81f}},
-       {{-9.34f, .78f, -23.62f}, {-11.28f, .22f, -24.94f}},
-       {{.95f, 1.06f, -51.68f}, {.31f, .24f, -53.8f}}};
+       {{-.88f, .68f, 8.23f}, {-.43f, .46f, 6.18f}},
+       {{-5.35f, 1.68f, -11.47f}, {-6.25f, 1.32f, -13.81f}},
+       {{-9.34f, .78f, -23.62f}, {-10.98f, .46f, -24.94f}},
+       {{.95f, 1.06f, -51.68f}, {.31f, .46f, -53.8f}}};
    unsigned i = (test->frame - OPENING) / CLOSEUP;
    fw_vec3_t d = fw_sub(views[i].at, views[i].eye);
    return (fw_camera_t){
-       .eye = views[i].eye, .yaw = atan2f(d.x, -d.z), .pitch = atan2f(d.y, hypotf(d.x, d.z)), .vertical_fov = .76f};
+       .eye = views[i].eye, .yaw = atan2f(d.x, -d.z), .pitch = atan2f(d.y, hypotf(d.x, d.z)), .vertical_fov = .96f};
 }
 
 static bool record_impacts(fw_game_t *g)
@@ -433,7 +433,7 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
    }
    if (opening && frame < 26)
    {
-      fw_vec3_t d = fw_sub(fw_vec3(-.43f, .23f, 6.18f), relay_camera(g, 1).eye);
+      fw_vec3_t d = fw_sub(fw_vec3(-.43f, .46f, 6.18f), relay_camera(g, 1).eye);
       float t = frame / 25.f;
       t *= t * (3 - 2 * t);
       r->yaw = atan2f(d.x, -d.z) * t;
@@ -450,6 +450,13 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
       press.button.down = false;
       SDL_PushEvent(&press);
    }
+   if (frame == (opening ? 32u : 18u))
+   {
+      FragmentBurst *effect = &test->station.habitat->effects[i];
+      CHECK(b->struck == r->time.game_ticks && b->released && effect->active && effect->id.value);
+      CHECK(burst->tick == GIB_HZ / FW_TICK_RATE && burst->count == GIB_CAPACITY);
+      CHECK(burst->pieces[GIB_EYE].size == BURR_SCALE);
+   }
    if (frame == 51)
    {
       CHECK(!test->station.show_colliders || test->collider_overlay);
@@ -461,7 +468,7 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
    if (!opening && frame == CLOSEUP - 1)
    {
       unsigned below = 0, on_panel = 0;
-      for (unsigned j = 0; j < GIB_PIECES; j++)
+      for (unsigned j = 0; j < burst->count; j++)
       {
          const Gib *p = burst->pieces + j;
          below += j < GIB_COUNT && p->pose.origin.y < .4f;
@@ -708,7 +715,7 @@ static void showcase(fw_game_t *g, fw_frame_info_t info)
       Minion *b = s->habitat->animals + target;
       if (b->struck)
          return;
-      fw_vec3_t d = fw_sub(fw_add(b->feet, fw_vec3(0, .23f, 0)), relay_camera(g, 1).eye);
+      fw_vec3_t d = fw_sub(minion_center(b), relay_camera(g, 1).eye);
       pitch = atan2f(d.y, hypotf(d.x, d.z));
       yaw = atan2f(d.x, -d.z);
    }
@@ -776,7 +783,7 @@ static void flight_check(fw_game_t *g, fw_frame_info_t info)
       const FragmentBurst *burst = &s->habitat->effects[b - pack];
       CHECK(b->struck == r->time.game_ticks && b->released && burst->active && burst->id.value);
       CHECK(burst->visual.tick == GIB_HZ / FW_TICK_RATE);
-      CHECK(!s->shift.relay.audio || s->wing_burst);
+      CHECK(!s->shift.relay.audio || s->impact_sound);
       unsigned blood = 0;
       for (unsigned j = GIB_COUNT; j < burst->visual.count; j++)
       {
