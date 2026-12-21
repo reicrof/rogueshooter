@@ -12,6 +12,7 @@
 
 namespace relay
 {
+constexpr float NEARBY_RADIUS = 6.f;
 using Clock = std::chrono::steady_clock;
 inline double seconds()
 {
@@ -21,7 +22,7 @@ struct Config
 {
    std::string local, other, cert, privateKey;
    uint16_t port = 0;
-   bool raw = false, lz4 = false;
+   bool raw = false, lz4 = false, nearby = true;
    uint64_t key = 0;
    bool host = false, autoPlay = false, headless = false, watch = false, offscreen = false;
    int lane = 0, duration = 0, initialProps = INITIAL_PROPS;
@@ -69,7 +70,8 @@ inline Connection connect(const Config &cfg, bool listen, Lz4Report *report = nu
    net.cert = net.roots = cfg.cert.c_str();
    net.key = cfg.privateKey.c_str();
    Connection result(listen ? fw_net_listen(&net) : fw_net_connect(&net), fw_net_disconnect);
-   if (!result || !relay_enable(result.get(), cfg.limit(), !cfg.raw, report))
+   float radius = listen && cfg.nearby ? NEARBY_RADIUS : 0;
+   if (!result || !relay_enable(result.get(), cfg.limit(), !cfg.raw, radius, report))
       throw std::runtime_error("cannot open Fieldwork session or enable replication");
    return result;
 }
@@ -223,6 +225,42 @@ struct Server
       }
    }
 };
+// Pool observations from this process's eight clients by distance in their
+// most recently decoded world. Use server ticks to exclude clock jitter.
+struct Freshness
+{
+   using Histogram = std::array<uint64_t, FW_TICK_RATE * 10 + 1>;
+   Histogram ages{}, gaps{};
+   uint64_t ticks = 0, samples = 0, updates = 0;
+   void add(uint64_t elapsed, uint64_t tick, uint64_t previous, uint64_t current)
+   {
+      ticks += elapsed;
+      ++samples;
+      ++ages[std::min<uint64_t>(tick - current, ages.size() - 1)];
+      if (current > previous)
+      {
+         ++updates;
+         ++gaps[std::min<uint64_t>(current - previous, gaps.size() - 1)];
+      }
+   }
+   static double p95(const Histogram &bins, uint64_t count)
+   {
+      uint64_t rank = count - count / 20;
+      for (size_t i = 0; i < bins.size(); ++i)
+      {
+         if (bins[i] >= rank)
+            return i * 1000. / FW_TICK_RATE;
+         rank -= bins[i];
+      }
+      return 0;
+   }
+   void report(const char *group) const
+   {
+      printf("freshness group=%s radius_m=%.1f updates_per_prop_s=%.2f p95_age_ms=%.1f p95_gap_ms=%.1f samples=%llu\n",
+             group, NEARBY_RADIUS, ticks ? double(updates) * FW_TICK_RATE / ticks : 0.,
+             p95(ages, samples), p95(gaps, updates), (unsigned long long)samples);
+   }
+};
 struct Client
 {
    Connection net{nullptr, fw_net_disconnect};
@@ -244,7 +282,7 @@ struct Client
 
    // The focus record stamps each received publication. Other entities
    // are absolute deltas against their last acknowledged records.
-   bool read(uint32_t &ack, RelayInfo &info)
+   bool read(uint32_t &ack, RelayInfo &info, Freshness *stats)
    {
       Frame &s = incoming;
       RelayActor a;
@@ -272,8 +310,8 @@ struct Client
       auto &p = s.props;
       p.spawns = info.spawns;
       p.lastDrop = info.last_drop;
-      p.poses.clear();
-      p.received.clear();
+      p.poses.resize(info.count);
+      p.received.resize(info.count);
       double now = seconds();
       bool steady = info.online == N && tick > FW_TICK_RATE;
       bool sample = steady && lastSample;
@@ -288,10 +326,20 @@ struct Client
          RelayProp src;
          uint64_t updated = relay_prop(net.get(), i, &src);
          if (!updated)
-            break; // Don't render absent slots as balls at the origin.
+         {
+            // A nearby slot can arrive before any of its predecessors.
+            p.received[i] = Props::missing;
+            ticks[i] = 0;
+            continue;
+         }
          const float *v = src.position, *q = src.rotation;
-         p.poses.push_back({{v[0], v[1], v[2]}, {q[0], q[1], q[2], q[3]}});
-         p.received.push_back(src.generation);
+         p.poses[i] = {{v[0], v[1], v[2]}, {q[0], q[1], q[2], q[3]}};
+         p.received[i] = src.generation;
+         if (stats && sample && ticks[i])
+         {
+            Vec3 d = p.poses[i].pos - Vec3{s.a[id].pos.x, 0, s.a[id].pos.z};
+            stats[d.dot(d) <= NEARBY_RADIUS * NEARBY_RADIUS].add(tick - state.tick, tick, ticks[i], updated);
+         }
          if (sample && updated > ticks[i])
             ++updates;
          ticks[i] = updated;
@@ -310,6 +358,7 @@ struct Session
    Input controls{};
    bool held = false, running = true, allJoined = false;
    Samples pings, confirmations, hitTimes, hostTime;
+   Freshness freshness[2];
    uint32_t seq = 0, confirmed = 0;
    Input pending[256]{};
    double sent[256]{};
@@ -345,7 +394,7 @@ struct Session
          }
       uint32_t ack;
       RelayInfo info;
-      if (!cl.read(ack, info))
+      if (!cl.read(ack, info, cfg.autoPlay ? freshness : nullptr))
          return;
       Frame &s = cl.incoming;
       if (cl.state.tick)
@@ -518,12 +567,17 @@ struct Session
          double elapsed = seconds() - measure;
          double tx = double(end.bytes_sent - baseline.bytes_sent) / elapsed;
          double rx = double(end.bytes_received - baseline.bytes_received) / elapsed;
-         printf("traffic mode=%s seconds=%.3f down_Bps_per_peer=%.1f up_Bps_per_peer=%.1f server_Bps=%.1f\n",
-                cfg.raw ? "raw" : "compact", elapsed, tx / N, rx / N, tx);
+         printf("traffic mode=%s seconds=%.3f down_Bps_per_peer=%.1f up_Bps_per_peer=%.1f server_Bps=%.1f policy=%s\n",
+                cfg.raw ? "raw" : "compact", elapsed, tx / N, rx / N, tx, cfg.nearby ? "nearby" : "round-robin");
          if (cfg.lz4)
             lz4_print(&server->compression);
       }
       const auto &first = clients[0];
+      if (cfg.autoPlay)
+      {
+         freshness[1].report("near");
+         freshness[0].report("far");
+      }
       printf("freshness prop_updates_per_second=%.2f samples=%llu possible=%llu\n",
              first.propSeconds ? first.updates / first.propSeconds : 0.,
              (unsigned long long)first.updates, (unsigned long long)first.possible);
@@ -546,7 +600,7 @@ struct Session
          for (int i = 0; i < p.count(); ++i)
          {
             const auto &pose = p.poses[i];
-            ok &= cl.ticks[i] && std::isfinite(pose.pos.dot(pose.pos)) &&
+            ok &= p.present(i) && cl.ticks[i] && std::isfinite(pose.pos.dot(pose.pos)) &&
                   fabsf(pose.rot.dot(pose.rot) - 1) < .01f;
          }
       }

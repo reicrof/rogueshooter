@@ -137,6 +137,8 @@ inline ShotPath traceShot(V p, V d, float pitch, const Props &props)
    }
    for (int i = 0; i < props.count(); ++i)
    {
+      if (!props.present(i))
+         continue;
       float near = hit.ray.prop(i, props.poses[i], hit.distance);
       if (near < hit.distance)
       {

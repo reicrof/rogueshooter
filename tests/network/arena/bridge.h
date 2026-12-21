@@ -31,7 +31,7 @@ typedef struct RelayInfo
 } RelayInfo;
 
 typedef struct RelayRegistry RelayRegistry;
-bool relay_enable(fw_net_t *session, unsigned limit, bool compact, Lz4Report *report);
+bool relay_enable(fw_net_t *session, unsigned limit, bool compact, float radius, Lz4Report *report);
 RelayRegistry *relay_create(unsigned limit);
 void relay_destroy(RelayRegistry *registry);
 bool relay_focus(RelayRegistry *registry, fw_net_t *host, fw_peer_t peer, unsigned index, uint32_t ack);

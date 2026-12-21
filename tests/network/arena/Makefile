@@ -28,6 +28,7 @@ test: $(OUT)/unit
 test-network:
 	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24120 --seconds 5 --props 24 256 --lz4-report
 	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24121 --seconds 5 --props 256 --raw-poses
+	ENGINE="$(abspath $(ENGINE))" python3 play.py --mode bench --loopback --port 24125 --seconds 5 --props 256 --round-robin
 benchmarks: $(OUT)/stress $(OUT)/render_stress
 engine-path:
 	@echo "$(abspath $(ENGINE))"

@@ -51,12 +51,15 @@ inline float propExtent(int i)
 struct Props
 {
    std::vector<Pose> poses = std::vector<Pose>(INITIAL_PROPS);
-   // A remote slot can lag behind the match-wide drop serial.
+   // Local poses are dense. Remote slots can arrive out of order and lag
+   // behind the match-wide drop serial. Generation zero is a valid occupant.
+   static constexpr uint32_t missing = UINT32_MAX;
    std::vector<uint32_t> received;
    int limit = DEFAULT_PROPS;
    uint32_t spawns = 0, lastDrop = 0;
    int count() const { return int(poses.size()); }
    int slots() const { return limit - INITIAL_PROPS; }
+   bool present(int i) const { return received.empty() || received[i] != missing; }
 
    // A drop replaces the oldest ball when full. The spawn serial also
    // identifies the occupant of every slot, even after missed snapshots.

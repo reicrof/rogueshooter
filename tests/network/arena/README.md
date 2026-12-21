@@ -78,12 +78,16 @@ The original cargo stays in play.
 The C adapter in [bridge.c](bridge.c) registers match information, 16
 players and one record per active prop in a Fieldwork entity registry.
 A publication gives the player's own record first priority. The roster
-gets up to half of the 1,024-byte budget including that player. Other
-changed records rotate through the remaining space. Each packet can be
+gets up to half of the 1,024-byte budget including that player. With
+`.nearby_radius = 6.f` the host prefers moving props within six metres
+of each player. A third of the remaining space goes to the normal rotation
+first so distant changes still get through. Unused space goes back to that
+rotation. Each packet can be
 applied independently. The last acknowledged values are the baseline for
 the next delta. Recycled balls carry a generation with their pose, so
 the renderer can distinguish a replacement even when the match-wide drop
-count arrives earlier.
+count arrives earlier. A prop can arrive before lower-numbered slots.
+Rendering and aiming skip missing slots until their first update.
 
 Relay enables `.compact_poses = true` on both endpoints. This is the only
 setting for ordinary Fieldwork physics bodies. Relay owns its transforms
@@ -99,7 +103,13 @@ stress tests, a prop may be older than the server's shot history. A shot
 can miss a moving object that still appears under the crosshair. The
 `freshness` line measures newly received prop records per second per prop,
 including idle props in the denominator. It counts samples observed by
-the human client.
+the human client. The `group=near` and `group=far` lines pool all eight
+clients in each process. They use the latest decoded distance to the
+player, in 3D, with the same six-metre cutoff in both modes. Age measures
+how far the prop's update tick trails the focus tick. Gap measures the
+time between consecutive distinct updates. Both use server time, exclude
+initial discovery and cap at ten seconds. A resting prop can be current
+even when its last update is old. Use moving props for this comparison.
 
 ## Scale tests
 
@@ -113,6 +123,7 @@ original 24 props and let players spawn more. High counts are for testing.
 ```sh
 make -C tests/network/arena test-network
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512
+python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --round-robin
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --raw-poses
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --lz4-report
 make -C tests/network/arena benchmarks

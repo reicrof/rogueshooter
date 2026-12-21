@@ -169,7 +169,7 @@ struct RemoteMotion
          int common = std::min(from.props.count(), to.props.count());
          for (int j = 0; j < common; ++j)
          {
-            if (from.props.generation(j) != to.props.generation(j))
+            if (!from.props.present(j) || !to.props.present(j) || from.props.generation(j) != to.props.generation(j))
                continue;
             const Pose &a = from.props.poses[j], &b = to.props.poses[j];
             Pose &p = result.poses[j];

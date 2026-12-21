@@ -229,6 +229,49 @@ static void propHistory()
    assert(middle.pos.x == ball.pos.x && middle.pos.z == ball.pos.z);
 }
 
+static void propFreshness()
+{
+   Freshness stats;
+   // A stale pose contributes age at each observation, and one gap when
+   // its replacement arrives. Elapsed server time includes lost packets.
+   stats.add(2, 12, 10, 10);
+   stats.add(4, 16, 10, 10);
+   stats.add(2, 18, 10, 18);
+   assert(stats.ticks == 8 && stats.updates == 1 && stats.samples == 3);
+   assert(stats.ages[0] == 1 && stats.ages[2] == 1 && stats.ages[6] == 1 && stats.gaps[8] == 1);
+   assert(Freshness::p95(stats.ages, 3) == 6000. / FW_TICK_RATE);
+   assert(Freshness::p95(stats.gaps, 1) == 8000. / FW_TICK_RATE);
+}
+
+static void sparseProps()
+{
+   Frame frame;
+   auto &p = frame.props;
+   assert(p.present(0));
+   p.received.assign(p.count(), Props::missing);
+   // A higher slot arrives first. An absent foreground slot with old pose
+   // data cannot be rendered as an obstacle or intercept the ray.
+   p.poses[0].pos = {0, EYE, 8};
+   p.poses[CRATES].pos = {0, EYE, 6};
+   assert(traceShot({0, 10}, forward(0), 0, p).prop == -1);
+   p.received[CRATES] = 0;
+   assert(traceShot({0, 10}, forward(0), 0, p).prop == CRATES);
+
+   RemoteMotion remote;
+   frame.tick = 10;
+   remote.push(frame, 0);
+   assert(!remote.sampleProps(10).present(0));
+   frame.tick = 12;
+   p.received[0] = 0;
+   p.poses[0].pos.z = 4;
+   p.poses[CRATES].pos.z = 8;
+   remote.push(frame, .033);
+   auto middle = remote.sampleProps(11);
+   assert(middle.present(0) && middle.poses[0].pos.z == 4);  // First pose snaps into place.
+   assert(middle.poses[CRATES].pos.z == 7);                  // Existing pose interpolates.
+   assert(!middle.present(1));
+}
+
 static void propBlocking()
 {
    World w;
@@ -374,6 +417,8 @@ int main()
    growProps();
    propCombat();
    propHistory();
+   propFreshness();
+   sparseProps();
    propBlocking();
    prediction();
    remoteMotion();

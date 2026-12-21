@@ -23,12 +23,26 @@ static const fw_replication_type_t types[] = {
     {ACTOR, sizeof(RelayActor), actor_fields, COUNT(actor_fields)},
     {PROP, sizeof(RelayProp), prop_fields, COUNT(prop_fields)}};
 
-bool relay_enable(fw_net_t *session, unsigned limit, bool compact, Lz4Report *report)
+// Props already declare FW_PROP_POSITION. Players use two planar scalars.
+static bool actor_position(void *user, fw_entity_id_t id, fw_entity_ref_t ref, fw_vec3_t *out)
+{
+   (void)user;
+   (void)id;
+   if (ref.kind != ACTOR)
+      return false;
+   const RelayActor *a = ref.object;
+   *out = (fw_vec3_t){a->x, 0, a->z};
+   return true;
+}
+
+bool relay_enable(fw_net_t *session, unsigned limit, bool compact, float radius, Lz4Report *report)
 {
    fw_replication_config_t config = {.capacity = FIRST_PROP + limit,
                                      .types = types,
                                      .type_count = COUNT(types),
                                      .priority_slots = FIRST_PROP,
+                                     .nearby_radius = radius,
+                                     .position = actor_position,
                                      .compact_poses = compact,
                                      .observe_packet = report ? lz4_record : NULL,
                                      .user = report};

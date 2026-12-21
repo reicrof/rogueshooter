@@ -313,7 +313,8 @@ inline void drawProps(const Props &props, GLuint crate, GLuint ball, GLuint drop
 {
    glDepthMask(GL_FALSE);
    for (int i = 0; i < props.count(); ++i)
-      propShadow(props.poses[i].pos, propExtent(i));
+      if (props.present(i))
+         propShadow(props.poses[i].pos, propExtent(i));
    glDepthMask(GL_TRUE);
 
    // Keep the light in world space as the bodies tumble.
@@ -328,6 +329,8 @@ inline void drawProps(const Props &props, GLuint crate, GLuint ball, GLuint drop
    glLightModelfv(GL_LIGHT_MODEL_AMBIENT, sky);
    for (int i = 0; i < props.count(); ++i)
    {
+      if (!props.present(i))
+         continue;
       const Pose &p = props.poses[i];
       float r = propExtent(i);
       Vec3 x = rotate(p.rot, {r, 0, 0}), y = rotate(p.rot, {0, r, 0}), z = rotate(p.rot, {0, 0, r});

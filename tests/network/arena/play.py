@@ -80,6 +80,8 @@ def pair(ssh, remote, local_ip, mac_ip, host, port, mode, seconds, capture, prop
     tag = "precision" if mode == "precision" else "relay"
     token = secrets.token_hex(8)
     label = mode if props == 24 else f"{mode}-{props}"
+    if "--round-robin" in flags:
+        label += "-round-robin"
     names = ("linux", "neo") if ssh else ("local-host", "local-client")
     logs = [OUT / f"{label}-{host}-{name}.log" for name in names]
     private = tempfile.TemporaryDirectory(prefix="relay149.")
@@ -177,10 +179,13 @@ def main():
     parser.add_argument("--seconds", type=int, default=45)
     parser.add_argument("--capture", action="store_true", help="save test frames from both graphics checks")
     parser.add_argument("--raw-poses", action="store_true", help="send uncompressed poses in network matches")
+    parser.add_argument("--round-robin", action="store_true", help="disable nearby prop priority on the host")
     parser.add_argument("--lz4-report", action="store_true", help="report LZ4 compression measurements")
     parser.add_argument("--loopback", action="store_true", help="run both sides of a headless benchmark locally")
     args = parser.parse_args()
     flags = []
+    if args.round_robin:
+        flags.append("--round-robin")
     if args.raw_poses:
         flags.append("--raw-poses")
     if args.lz4_report:
