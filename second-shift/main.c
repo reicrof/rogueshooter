@@ -11,7 +11,9 @@ int main(int argc, char **argv)
 {
    RelayOptions options = {.seed = 1219, .map_path = SHIFT_MAP};
    fw_game_module_t module = station_module();
-   if (argc == 2 && !strcmp(argv[1], "--grain"))
+   if (argc == 1)
+      module.init = menu_title;
+   else if (argc == 2 && !strcmp(argv[1], "--grain"))
       module.init = start_grain;
    else if (argc > 1)
    {

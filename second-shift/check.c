@@ -104,8 +104,11 @@ static void overlay(fw_game_t *g, const fw_view_t *v, const fw_scene_draw_t *sce
    unsigned count = out->post.count;
    // Capsule outlines can span multiple passes. Target parity alone can't
    // tell us whether the overlay ran.
-   s->collider_overlay = count > 2;
-   CHECK((count == 2 || (s->station.show_colliders && s->collider_overlay)) && out->parts.count > 0);
+   s->collider_overlay = count > 2 && !s->station.shift.relay.menu;
+   CHECK(
+       (count == 2 || (s->station.shift.relay.menu && count == 5) ||
+        (s->station.show_colliders && s->collider_overlay)) &&
+       out->parts.count > 0);
    if (s->tour)
    {
       out->ui = NULL;
@@ -908,6 +911,81 @@ static void point_slider(const Station *s, Uint32 type, float x, float y)
    CHECK(SDL_PushEvent(&ev));
 }
 
+static void menu_check(fw_game_t *g, fw_frame_info_t info)
+{
+   (void)info;
+   Run *test = g->state;
+   Station *s = &test->station;
+   Relay *r = &s->shift.relay;
+   GameMenu *m = &s->menu;
+   unsigned frame = test->frame++;
+   if (frame < 26 && frame != 24)
+      CHECK(fw_game_paused(g) && r->menu && !fw_window_captured(g->window));
+   switch (frame)
+   {
+      case 18:
+         CHECK(m->title && m->page == HOME && !r->encounter->run.time.game_ticks);
+         if (SDL_getenv("SHIFT_MENU_PREVIEW"))
+            SDL_Delay(2400);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 19:
+         CHECK(m->page == DEVELOPER);
+         if (SDL_getenv("SHIFT_MENU_PREVIEW"))
+            SDL_Delay(2400);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_DOWN, 160, 307);
+         point_slider(s, SDL_EVENT_MOUSE_MOTION, 520, 333);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_UP, 520, 333);
+         break;
+      case 20:
+         CHECK(s->shift.grain.value[0] == 250 && m->nav.pressed == -1);
+         press(SDL_SCANCODE_ESCAPE);
+         break;
+      case 21:
+         CHECK(m->page == HOME && !memcmp(&s->shift.grain, &grain_defaults, sizeof grain_defaults));
+         press(SDL_SCANCODE_RETURN);
+         press(SDL_SCANCODE_DOWN);
+         press(SDL_SCANCODE_LEFT);
+         break;
+      case 22:
+         CHECK(m->page == DEVELOPER && s->shift.grain.value[1] == 99);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_DOWN, 346, 528);
+         point_slider(s, SDL_EVENT_MOUSE_BUTTON_UP, 346, 528);
+         break;
+      case 23:
+         CHECK(m->page == HOME && s->shift.grain.value[1] == 99);
+         press(SDL_SCANCODE_F1);
+         break;
+      case 24:
+         CHECK(s->lab.active && !fw_game_paused(g));
+         press(SDL_SCANCODE_F1);
+         break;
+      case 25:
+         CHECK(m->title && !s->lab.active && s->shift.grain.value[1] == 99);
+         press(SDL_SCANCODE_RIGHT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 26:
+         CHECK(!m->title && !r->menu && !fw_game_paused(g) && s->shift.scenery.district == SALTWORKS);
+         press(SDL_SCANCODE_ESCAPE);
+         break;
+      case 27:
+         CHECK(r->menu && fw_game_paused(g));
+         press(SDL_SCANCODE_LEFT);
+         press(SDL_SCANCODE_RETURN);
+         break;
+      case 28:
+         CHECK(
+             !r->menu && !fw_game_paused(g) && fw_window_captured(g->window) && s->shift.scenery.district == SALTWORKS);
+         CHECK(!r->encounter->run.shots);
+         puts("PASS  Title, live Developer drag, rollback, apply, test shed, district, pause and resume");
+         fw_game_exit(g, 0);
+         break;
+   }
+}
+
 // Hold the camera, simulation and clock still. GPU readback precedes the
 // HUD, so changing only a label cannot satisfy these comparisons.
 static void grain_check(fw_game_t *g, fw_frame_info_t info)
@@ -1558,6 +1636,15 @@ int main(int argc, char **argv)
          m.fixed_update = track_time;
          m.presented = track_frame;
       }
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--menu"))
+   {
+      cfg.width = 1280;
+      cfg.height = 720;
+      cfg.immediate_present = false;
+      m.init = menu_title;
+      m.camera = relay_camera;
+      m.presented = menu_check;
    }
    else if (argc > 1 && !strcmp(argv[1], "--collider-sheet"))
    {

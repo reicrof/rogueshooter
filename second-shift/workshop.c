@@ -2,11 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
-// Fieldwork key codes follow USB HID usage IDs. Only F5 and F6 currently
-// have named constants in the framework. F1 belongs to the game here.
 enum
 {
-   TEST_KEY = 58,
    ENEMY = 0,
    MAP,
    GUN,
@@ -369,11 +366,7 @@ static void apply(fw_game_t *g)
    }
 }
 
-static const struct
-{
-   const char *label;
-   int min, max;
-} sliders[GRAIN_COUNT] = {
+const GrainSlider sliders[GRAIN_COUNT] = {
     [GRAIN_SIZE] = {"Grain size", 40, 250},
     [GRAIN_INTENSITY] = {"Intensity", 0, 200},
     [GRAIN_FALLOFF] = {"Depth falloff", 3, 63}};
@@ -426,15 +419,13 @@ static void grain_event(fw_game_t *g, const fw_game_event_t *ev)
 {
    Station *s = g->state;
    fw_ui_nav_t *nav = &s->lab.sliders;
-   unsigned *value = s->shift.grain.value;
    if (ev->type == FW_GAME_KEY_DOWN)
    {
       if (ev->key == FW_KEY_LEFT || ev->key == FW_KEY_RIGHT)
       {
          int i = nav->focus;
          int step = (ev->key == FW_KEY_RIGHT ? 1 : -1) * (ev->shift ? 10 : 1);
-         int v = (int)value[i] + step;
-         value[i] = v < sliders[i].min ? sliders[i].min : v > sliders[i].max ? sliders[i].max : v;
+         grain_step(&s->shift.grain, i, step);
       }
       else if (ev->key == FW_KEY_UP || ev->key == FW_KEY_DOWN)
          fw_ui_focus_step(nav, GRAIN_COUNT, ev->key == FW_KEY_UP ? -1 : 1);
@@ -466,10 +457,7 @@ static void grain_event(fw_game_t *g, const fw_game_event_t *ev)
    }
    int i = nav->pressed;
    if (i >= 0 && i < GRAIN_COUNT)
-   {
-      float t = fw_ui_slider_fraction(boxes[i], x);
-      value[i] = sliders[i].min + lroundf(t * (sliders[i].max - sliders[i].min));
-   }
+      grain_drag(&s->shift.grain, i, boxes[i], x);
    if (up && fw_ui_pointer_up(nav, hit))
    {
       if (hit == RESET_GRAIN)
@@ -580,6 +568,48 @@ bool workshop_score(fw_game_t *g, fw_vec3_t eye, fw_vec3_t dir)
    return true;
 }
 
+void grain_step(PrintGrain *grain, int i, int step)
+{
+   int v = (int)grain->value[i] + step;
+   grain->value[i] = v < sliders[i].min ? sliders[i].min : v > sliders[i].max ? sliders[i].max : v;
+}
+
+void grain_drag(PrintGrain *grain, int i, fw_ui_rect_t box, float x)
+{
+   float t = fw_ui_slider_fraction(box, x);
+   grain->value[i] = sliders[i].min + lroundf(t * (sliders[i].max - sliders[i].min));
+}
+
+void grain_draw(fw_ui_canvas_t *ui, PrintGrain grain, int focus, const fw_ui_rect_t boxes[])
+{
+   const uint32_t cream = 0xfbead4ff, amber = 0xffc273ff, mint = 0x8ee0ceff;
+   ui->theme.track = 0x584e65ff;
+   ui->theme.thumb = cream;
+   for (int i = 0; i < GRAIN_COUNT; i++)
+   {
+      fw_ui_rect_t r = boxes[i];
+      int value = grain.value[i];
+      float fraction = (float)(value - sliders[i].min) / (sliders[i].max - sliders[i].min);
+      char text[24];
+      if (i == GRAIN_SIZE)
+         snprintf(text, sizeof text, "%.2f px", value / 100.);
+      else
+         snprintf(text, sizeof text, i == GRAIN_INTENSITY ? "%d%%" : "%d m", value);
+      ui->theme.accent = i == focus ? amber : mint;
+      fw_ui_text(ui, r.x, r.y - 22, FW_UI_BODY, 17, 0, cream, sliders[i].label);
+      fw_ui_text(
+          ui,
+          r.x + r.w - fw_ui_text_width(FW_UI_MONO, 16, 0, text),
+          r.y - 22,
+          FW_UI_MONO,
+          16,
+          0,
+          ui->theme.accent,
+          text);
+      fw_ui_slider(ui, r, fraction);
+   }
+}
+
 static void grain_overlay(Station *s)
 {
    fw_ui_canvas_t *ui = &s->shift.relay.hud;
@@ -593,31 +623,7 @@ static void grain_overlay(Station *s)
    fw_ui_text(ui, 42, y + 12, FW_UI_HEADING, 18, 1, amber, "PRINT GRAIN");
    fw_ui_text(ui, 190, y + 15, FW_UI_BODY, 14, 0, cream, "F1   Return to run");
    fw_ui_rect(ui, (fw_ui_rect_t){42, y + 43, 272, 1}, 0x55495eff);
-   ui->theme.track = 0x584e65ff;
-   ui->theme.thumb = cream;
-   for (int i = 0; i < GRAIN_COUNT; i++)
-   {
-      fw_ui_rect_t r = boxes[i];
-      int value = s->shift.grain.value[i];
-      float fraction = (float)(value - sliders[i].min) / (sliders[i].max - sliders[i].min);
-      char text[24];
-      if (i == GRAIN_SIZE)
-         snprintf(text, sizeof text, "%.2f px", value / 100.);
-      else
-         snprintf(text, sizeof text, i == GRAIN_INTENSITY ? "%d%%" : "%d m", value);
-      ui->theme.accent = i == nav->focus ? amber : mint;
-      fw_ui_text(ui, r.x, r.y - 22, FW_UI_BODY, 17, 0, cream, sliders[i].label);
-      fw_ui_text(
-          ui,
-          r.x + r.w - fw_ui_text_width(FW_UI_MONO, 16, 0, text),
-          r.y - 22,
-          FW_UI_MONO,
-          16,
-          0,
-          ui->theme.accent,
-          text);
-      fw_ui_slider(ui, r, fraction);
-   }
+   grain_draw(ui, s->shift.grain, nav->focus, boxes);
    fw_ui_text(ui, 42, y + 239, FW_UI_BODY, 14, 0, 0xcebed6ff, "The fade ends at this distance.");
    for (int i = RESET_GRAIN; i <= CLOSE_GRAIN; i++)
    {

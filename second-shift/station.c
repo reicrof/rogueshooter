@@ -166,7 +166,7 @@ static bool start(fw_game_t *g)
 {
    Station *s = g->state;
    s->shift.custom = true;
-   if (!shift_module().init(g) || !arsenal_init(g))
+   if (!shift_module().init(g) || !arsenal_init(g) || !backdrop_init(&s->menu.backdrop, g->renderer))
       return false;
    if (s->shift.relay.audio)
    {
@@ -221,6 +221,10 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
 {
    Station *s = g->state;
    RelayEncounter *e = s->shift.relay.encounter;
+   fw_game_event_t routed = *ev;
+   if (s->shift.relay.menu && menu_event(g, &routed))
+      return;
+   ev = &routed;
    if (workshop_event(g, ev))
       return;
    if (ev->type == FW_GAME_KEY_DOWN && !ev->repeat && ev->key == FW_KEY_B && ev->action < 0)
@@ -252,7 +256,9 @@ static void event(fw_game_t *g, const fw_game_event_t *ev)
    arsenal_event(g, ev);
    bool pending = e->run.pending_shot;
    shift_module().event(g, ev);
-   if (!s->shift.relay.menu)
+   if (s->shift.relay.menu)
+      menu_home(&s->menu);
+   else
       s->selection = s->shift.scenery.district;
    if (restart && !fw_game_paused(g) && (!populate(s->habitat, e) || !arsenal_reset(&s->arsenal)))
       fw_game_exit(g, 1);
@@ -507,23 +513,12 @@ static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *
    Station *s = g->state;
    shift_module().overlay(g, view, scene, out);
    arsenal_overlay(g, view, out);
-   workshop_overlay(g);
-   if (s->shift.relay.menu && !s->lab.active)
+   if (s->shift.relay.menu)
    {
-      fw_ui_canvas_t *ui = &s->shift.relay.hud;
-      fw_ui_rect_t rect = {ui->width * .5f - 243, ui->height * .5f + 110, 486, 47};
-      fw_ui_rounded_rect(ui, rect, 5, 0x151e2dfc);
-      char keys[64];
-      snprintf(keys, sizeof keys, "%s / %s", fw_bindings_hint(g->input, POWER), fw_bindings_hint(g->input, CYCLE));
-      fw_ui_key_hint(ui, (fw_ui_rect_t){rect.x + 25, rect.y + 8, 256, 31}, keys, "Map for restart");
-      fw_ui_label(
-          ui,
-          (fw_ui_rect_t){rect.x + 288, rect.y + 8, 173, 31},
-          FW_UI_BODY,
-          18,
-          0xffbd72ff,
-          destinations[s->selection].name);
+      menu_draw(g, out);
+      return;
    }
+   workshop_overlay(g);
    if (s->show_colliders)
    {
       fw_ui_canvas_t *hud = &s->shift.relay.hud;

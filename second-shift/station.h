@@ -1,6 +1,7 @@
 #pragma once
 #include "arsenal.h"
 #include "fragments.h"
+#include "game/backdrop.h"
 
 enum
 {
@@ -119,9 +120,47 @@ void workshop_overlay(fw_game_t *g);
 void workshop_setup(fw_game_t *g);
 #define SHED_MAP "assets/maps/test-shed.glb"
 
+// Fieldwork keys follow USB HID. F1 belongs to the game.
+enum
+{
+   TEST_KEY = 58
+};
+typedef struct
+{
+   const char *label;
+   int min, max;
+} GrainSlider;
+extern const GrainSlider sliders[GRAIN_COUNT];
+void grain_step(PrintGrain *grain, int i, int step);
+void grain_drag(PrintGrain *grain, int i, fw_ui_rect_t box, float x);
+void grain_draw(fw_ui_canvas_t *ui, PrintGrain grain, int focus, const fw_ui_rect_t boxes[]);
+
+typedef enum
+{
+   HOME,
+   DEVELOPER,
+   CONTROLS,
+   QUIT_PROMPT
+} MenuPage;
+typedef struct
+{
+   bool title;
+   MenuPage page;
+   fw_ui_nav_t nav;
+   fw_ui_tween_t reveal;
+   fw_ui_button_motion_t buttons[6];
+   PrintGrain before;
+   MenuBackdrop backdrop;
+} GameMenu;
+bool menu_title(fw_game_t *g);
+bool menu_event(fw_game_t *g, fw_game_event_t *ev);
+void menu_draw(fw_game_t *g, fw_frame_overlay_t *out);
+void menu_home(GameMenu *m);
+
 typedef struct
 {
    Shift shift;
+   GameMenu menu;
    Workshop lab;
    District selection;
    Habitat *habitat;

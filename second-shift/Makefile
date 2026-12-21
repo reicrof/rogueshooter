@@ -15,8 +15,9 @@ CPPFLAGS += -DNDEBUG
 endif
 CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
 LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
-COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o workshop.o arsenal.o hands.o handling.o pursuit.o ragwing.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
+COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o menu.o backdrop.o workshop.o arsenal.o hands.o handling.o pursuit.o ragwing.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
 SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
+SHADERS += $(OUT)/shaders/game/backdrop_blur.frag.spv $(OUT)/shaders/game/backdrop_grade.frag.spv
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
 GUNS := $(addprefix $(OUT)/assets/,forge.glb lever.glb shotgun.glb sidearm.glb revolver.glb melee.glb throwable.glb)
@@ -77,7 +78,10 @@ $(OUT)/shaders/pbr_map.frag.spv: burrlings/debris.frag $(OUT)/base.glsl $(OUT)/c
 $(OUT)/shaders/pbr_skinned.frag.spv: burrlings/skin.frag burrlings/pigment.glsl Makefile
 	@mkdir -p $(@D)
 	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -I$(KIT)/comic -MD -MF $@.d -o $@ $<
-vpath %.c $(RELAY) $(KIT)
+vpath %.c $(RELAY) $(KIT) $(ENGINE_DIR)/src/game
+$(OUT)/shaders/game/%.frag.spv: $(ENGINE_DIR)/shaders/game/%.frag
+	@mkdir -p $(@D)
+	$(GLSLC) -O $< -o $@
 $(OUT)/%.o: %.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
@@ -137,6 +141,7 @@ $(TITLE):text='NIGHT MAIL':enable='gte(n,384)'" \
 	  -frames:v 1 -q:v 2 examples/districts.jpg
 
 check-routes: $(OUT)/check check-districts
+	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --menu
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --grain
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --ragwing
 	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --shed

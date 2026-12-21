@@ -1,6 +1,6 @@
 # RogueShooter / Second Shift
 
-The last electric is leaving Platform 12. Cross the station, find the amber core and fight through the generating hall to reach the freight quay. Second Shift opens at the station and includes three additional districts. All four maps use Fieldwork's Relay game mode. Concourse and its saves stay separate.
+The last electric is leaving Platform 12. Cross the station, find the amber core and fight through the generating hall to reach the freight quay. Choose the station or one of three additional districts on the title screen. All four maps use Fieldwork's Relay game mode. Concourse and its saves stay separate.
 
 ## Play on Linux
 
@@ -23,7 +23,13 @@ Unpack the Linux x86-64 archive into an empty directory and run `./second-shift`
 | Esc | Pause or resume |
 | Left or right arrow while paused | Choose a map for a fresh run |
 | R while paused | Start the selected map or restart the current one |
-| Enter while paused | Quit |
+| Enter or Space in a menu | Activate the focused control |
+
+### Game menu
+
+Use the mouse, arrow keys or Tab. Choose **Start run** to begin. During a run, **Esc** opens the pause menu. **Resume** continues the current run even if you browsed other districts. **Quit game** asks before closing.
+
+Choose **Developer** from either menu to tune print grain against a sharp, paused view. Use **Apply** to keep the preview for this session. **Cancel** or **Esc** restores all three settings as they were when you opened the page. **Reset** previews the defaults. The F1 shed uses the same settings.
 
 ### Choose a route
 
