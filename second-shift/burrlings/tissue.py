@@ -1,4 +1,4 @@
-"""Bake the two exposed surfaces in the posed rig's local coordinates."""
+"""Bake two exposed surfaces and the original swatches into one debris atlas."""
 from math import atan2, hypot
 import bpy
 import numpy as np
@@ -134,7 +134,11 @@ def fibers(x, y, seed, eye=False):
     strands = np.sin(47*angle+8*r+3*np.sin(7*angle))
     value += (.051*strands+.027*np.sin(119*angle+23*r))*smooth(.2,.61,r)
     value += rng.normal(0,.018,x.shape)
-    # A few broken, bright catchlights on the ridges.
+    return glints(value)
+
+
+def glints(value):
+    """A few broken, bright catchlights on the ridges."""
     dy,dx = np.gradient(value)
     value += .35*smooth(.046,.16,dy-.5*dx)*smooth(.22,.45,value)
     value += .32*smooth(.061,.17,dx+dy)*smooth(.3,.52,value)
@@ -142,23 +146,26 @@ def fibers(x, y, seed, eye=False):
 
 
 def material(source):
-    """One image and one material range, including the original 16 shell swatches."""
     mat=source.data.materials[0].copy()
     mat.name='Burrling debris'
+    return bake_atlas(mat, source.name, DYES[source.name], list(DYES).index(source.name)+541, fibers)
+
+
+def bake_atlas(mat, name, dyes, seed, surface):
+    """Replace the palette image, preserving all 16 swatches in the top strip."""
     mat.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value=.713
     node=next(n for n in mat.node_tree.nodes if n.type=='TEX_IMAGE')
-    rgb=np.array([list(bytes.fromhex(c)) for c in DYES[source.name].split()])/255
+    rgb=np.array([list(bytes.fromhex(c)) for c in dyes.split()])/255
     atlas=np.ones((2*SIZE,SIZE,4),dtype=np.float32)
-    seed=list(DYES).index(source.name)+541
     y,x=np.mgrid[0:SIZE,0:SIZE]/SIZE+.5/SIZE
-    for eye in (False,True):
-        t=fibers((x-.5)/(.45 if not eye else .415),
-                 (y-(.454 if eye else .5))/(.415 if eye else .448),seed,eye)
+    for upper in (False,True):
+        t=surface((x-.5)/(.415 if upper else .45),
+                  (y-(.454 if upper else .5))/(.415 if upper else .448),seed,upper)
         for j in range(3):
-            atlas[int(eye)*SIZE:(1+eye)*SIZE,:,j]=np.interp(t,[0,.17,.37,.57,.78,1],rgb[:,j])
+            atlas[int(upper)*SIZE:(1+upper)*SIZE,:,j]=np.interp(t,[0,.17,.37,.57,.78,1],rgb[:,j])
     colors=np.array(node.image.pixels[:]).reshape(8,256,4)[0,8::16]
     atlas[-SIZE//10:]=np.repeat(colors,SIZE//16,axis=0)
-    img=bpy.data.images.new(source.name+' anatomy',width=SIZE,height=2*SIZE,alpha=False)
+    img=bpy.data.images.new(name+' anatomy',width=SIZE,height=2*SIZE,alpha=False)
     img.pixels.foreach_set(atlas.ravel())
     img.pack()
     node.image=img

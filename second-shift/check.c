@@ -588,9 +588,9 @@ static bool start_tissue(fw_game_t *g)
 
 static fw_camera_t tissue_camera(const fw_game_t *g, float alpha)
 {
-   (void)g;
+   const Run *test = g->state;
    (void)alpha;
-   return (fw_camera_t){.eye = {0, 1, 3}, .ortho_height = .294f};
+   return (fw_camera_t){.eye = {0, 1, 3}, .ortho_height = test->frame == RAGWING ? .21f : .294f};
 }
 
 static void tissue_scene(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
@@ -601,15 +601,24 @@ static void tissue_scene(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    scene->environment = &env;
    fw_part_batch_t *parts = fw_alloc_push_struct_array(ctx->frame, fw_part_batch_t, 3);
    fw_part_pose_t *poses = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, 3);
+   // Expose the cut during the bite and tip the tail away from the heart.
+   static const struct
+   {
+      unsigned piece;
+      float offset, yaw, pitch, flex;
+   } wing[] = {{MAW_R, -.152f, 1.21f, 0, .42f}, {WING_HEART, -.019f, -.75f, 0, 0}, {ABDOMEN, .142f, .10f, .15f, .32f}};
+   bool flying = test->frame == RAGWING;
    for (int i = 0; i < 3; i++)
    {
-      float yaw = (float[]){-1.37f, 2.92f, 1.20f}[i];
+      unsigned piece = flying ? wing[i].piece : sheet_order[i];
+      float yaw = flying ? wing[i].yaw : (float[]){-1.37f, 2.92f, 1.20f}[i];
+      float pitch = flying ? wing[i].pitch : 0;
       poses[i] = (fw_part_pose_t){
-          .origin = {(i - 1) * .211f, 1, 0},
+          .origin = {flying ? wing[i].offset : (i - 1) * .211f, 1, 0},
           .x = {cosf(yaw), 0, -sinf(yaw)},
-          .y = {0, 1, 0},
-          .z = {sinf(yaw), 0, cosf(yaw)}};
-      unsigned piece = sheet_order[i];
+          .y = {sinf(yaw) * sinf(pitch), cosf(pitch), cosf(yaw) * sinf(pitch)},
+          .z = {sinf(yaw) * cosf(pitch), -sinf(pitch), cosf(yaw) * cosf(pitch)},
+          .weights = {flying ? wing[i].flex : 0}};
       parts[i] = (fw_part_batch_t){.part = s->parts[test->frame][piece], .poses = poses + i, .count = 1};
    }
    scene->parts = (fw_parts_t){parts, 3};
@@ -621,7 +630,7 @@ static void tissue_frame(fw_game_t *g, fw_frame_info_t info)
    char path[64];
    snprintf(path, sizeof path, "tissue-%u.png", test->frame);
    CHECK(readback(g->renderer, info, test->capture_target, path));
-   if (++test->frame == BURRLINGS)
+   if (++test->frame == MINION_TYPES)
       fw_game_exit(g, 0);
 }
 
