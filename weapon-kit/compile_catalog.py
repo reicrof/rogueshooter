@@ -308,7 +308,7 @@ def check_library(path, recipe):
                   f"{parent} needs child Empty {spec['mount']} in {path}")
 
 
-def build(folder, assets=None):
+def build(folder, assets=None, entities=None):
     raw, cache, ids = {}, {}, set()
     for path in sorted(folder.glob("*.json")):
         try:
@@ -352,6 +352,9 @@ def build(folder, assets=None):
             raise ValueError(f"{key}: {error}") from error
         code.extend(declarations)
         catalog.append(spec)
+        if entities is not None:
+            props = "".join(f' PROP({axis}, number, "0")' for axis in recipe["inputs"])
+            entities.append(f'ENTITY(Weapons, "{key.title()}") PROP(weapon, id, "{key}"){props}')
     code.append("static const recipe_t catalog[] = {\n  " + ",\n  ".join(catalog) + "\n};")
     return "\n".join(code)+"\n"
 
@@ -360,12 +363,15 @@ if __name__ == "__main__":
     parser.add_argument("folder",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--assets", type=Path)
+    parser.add_argument("--entities", type=Path)
     args = parser.parse_args()
     try:
-        result = build(args.folder, args.assets)
-        if not args.output.exists() or args.output.read_text() != result:
-            tmp = args.output.with_suffix(".tmp")
-            tmp.write_text(result)
-            tmp.replace(args.output)
+        entities = []
+        result = build(args.folder, args.assets, entities)
+        for path, contents in [(args.output, result), (args.entities, "\n".join(entities) + "\n")]:
+            if path and (not path.exists() or path.read_text() != contents):
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(contents)
+                tmp.replace(path)
     except (OSError, ValueError) as e:
         parser.error(str(e))

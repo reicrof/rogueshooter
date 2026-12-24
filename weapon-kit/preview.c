@@ -2,6 +2,7 @@
 #include "weapon.h"
 #include "studio.h"
 #include <fieldwork/game.h>
+#include "../editor_catalog.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -298,6 +299,8 @@ int main(int argc, char **argv)
        .width = 1080,
        .height = 675};
    fw_game_module_t module = {
+       .editor_groups = "Weapons",
+       .editor_catalog = rogue_editor_catalog,
        .state_size = sizeof(Inspector),
        .init = init,
        .event = input,

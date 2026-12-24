@@ -1,7 +1,11 @@
 #include "station.h"
 #include <string.h>
 
-static const char *const names[STOCK_TYPES] = {"Crate", "Drum", "Reel", "Toolbox"};
+static const char *const names[STOCK_TYPES] = {
+#define STOCK(type, name) [type] = #name,
+#include "freight.inc"
+#undef STOCK
+};
 // Full local dimensions in metres, pivot at the centre of the load.
 static const fw_vec3_t sizes[STOCK_TYPES] = {
     {.76f, .76f, .76f},

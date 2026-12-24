@@ -41,6 +41,15 @@ class Recipes(unittest.TestCase):
             self.reject(lambda d:d["shape"].update(blend={"product":extra}),
                         "declared inputs|expects factors|expected 6 numbers")
 
+    def test_editor_inputs(self):
+        entities = []
+        build(Path("recipes"), entities=entities)
+        self.assertEqual(len(entities), len(list(Path("recipes").glob("*.json"))))
+        # A variant inherits its parent's input axes. Derived stats stay private.
+        for key in ("shotgun", "patrol"):
+            self.assertIn(f'ENTITY(Weapons, "{key.title()}") PROP(weapon, id, "{key}")'
+                          ' PROP(capacity, number, "0") PROP(fire_rate, number, "0")', entities)
+
     def test_art(self):
         self.assertEqual(build(Path("recipes"), Path("assets")), build(Path("recipes")))
 

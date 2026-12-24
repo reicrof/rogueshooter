@@ -9,6 +9,8 @@ RECIPES := $(sort $(wildcard recipes/*.json))
 
 .PHONY: all test list run smoke export FORCE
 all: $(OUT)/inspect
+GAME_ENTITIES := $(OUT)/weapons.inc
+include ../editor_catalog.mk
 
 test: $(OUT)/check $(OUT)/inspect
 	python3 -B test_catalog.py
@@ -42,15 +44,15 @@ $(OUT)/assets/%.glb: assets/%.glb | $(OUT)
 	mkdir -p $(@D)
 	cp $< $@
 
-$(OUT)/preview: $(OUT)/preview.o $(OUT)/weapon.o $(LIB) | $(OUT)/shaders $(OUT)/assets/ui $(patsubst assets/%,$(OUT)/assets/%,$(wildcard assets/*.glb))
+$(OUT)/preview: $(OUT)/preview.o $(OUT)/weapon.o $(OUT)/editor_catalog.o $(LIB) | $(OUT)/fieldwork.entities $(OUT)/shaders $(OUT)/assets/ui $(patsubst assets/%,$(OUT)/assets/%,$(wildcard assets/*.glb))
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(OUT):
 	mkdir -p $@
 
 # Re-scan paths so deleting a recipe also refreshes the table.
-$(OUT)/catalog.inc: compile_catalog.py $(RECIPES) FORCE | $(OUT)
-	python3 compile_catalog.py recipes $@ --assets assets
+$(OUT)/catalog.inc $(GAME_ENTITIES) &: compile_catalog.py $(RECIPES) FORCE | $(OUT)
+	python3 compile_catalog.py recipes $(OUT)/catalog.inc --assets assets --entities $(GAME_ENTITIES)
 
 $(OUT)/weapon.o: $(OUT)/catalog.inc
 $(OUT)/%.o: %.c weapon.h Makefile | $(OUT)
@@ -80,6 +82,9 @@ gpu-test: $(OUT)/gpu_test
 # This executable carries its own shader family. build/shaders is a link to the
 # shared SDK and must never be the destination for the comic shaders.
 INK := $(OUT)/outpost
+$(INK)/fieldwork.entities: $(OUT)/fieldwork.entities
+	@mkdir -p $(@D)
+	cp $< $@
 INK_SHADERS := $(patsubst comic/%.frag,$(INK)/shaders/%.frag.spv,$(wildcard comic/*.frag))
 STOCK_SHADERS := $(filter-out $(INK_SHADERS),$(patsubst $(SDK)/%,$(INK)/%,$(wildcard $(SDK)/shaders/*.spv)))
 INK_WEAPONS := $(INK)/assets/shotgun.glb $(INK)/assets/lever.glb
@@ -103,9 +108,9 @@ $(INK)/%.o: comic/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) -I. $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 $(INK)/capture.o: CPPFLAGS += $(SDL_CFLAGS)
-$(INK)/outpost: $(INK)/main.o $(INK)/scene.o $(OUT)/weapon.o $(LIB) | $(INK_DATA)
+$(INK)/outpost: $(INK)/main.o $(INK)/scene.o $(OUT)/weapon.o $(OUT)/editor_catalog.o $(LIB) | $(INK_DATA) $(INK)/fieldwork.entities
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
-$(INK)/capture: $(INK)/capture.o $(INK)/scene.o $(OUT)/weapon.o $(LIB) | $(INK_DATA)
+$(INK)/capture: $(INK)/capture.o $(INK)/scene.o $(OUT)/weapon.o $(OUT)/editor_catalog.o $(LIB) | $(INK_DATA) $(INK)/fieldwork.entities
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 -include $(wildcard $(INK)/*.d $(INK)/shaders/*.d)
 
@@ -133,8 +138,8 @@ lever-reel: $(INK)/capture
 
 # One continuous weapon in the same private toon pipeline.
 FORGE := $(INK)/forge
-FORGE_OBJ := $(FORGE)/forge.o $(FORGE)/panel.o $(OUT)/weapon.o
-FORGE_DATA := $(INK_SHADERS) $(STOCK_SHADERS) $(INK)/assets/ui/type.r8 $(INK)/assets/forge.glb
+FORGE_OBJ := $(OUT)/editor_catalog.o $(FORGE)/forge.o $(FORGE)/panel.o $(OUT)/weapon.o
+FORGE_DATA := $(INK)/fieldwork.entities $(INK_SHADERS) $(STOCK_SHADERS) $(INK)/assets/ui/type.r8 $(INK)/assets/forge.glb
 $(INK)/assets/forge.glb: assets/forge.glb
 	@mkdir -p $(@D)
 	cp $< $@

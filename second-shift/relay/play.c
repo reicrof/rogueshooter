@@ -1,4 +1,5 @@
 #include "relay.h"
+#include "../../editor_catalog.h"
 #include "carbine.h"
 
 #include <stdio.h>
@@ -158,6 +159,8 @@ static fw_physics_t *physics(fw_game_t *g)
 }
 
 const fw_game_module_t relay_module = {
+    .editor_groups = "Relay",
+    .editor_catalog = rogue_editor_catalog,
     .state_size = sizeof(Relay),
     .init = start,
     .review_map = relay_review,

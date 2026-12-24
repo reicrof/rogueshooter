@@ -1,4 +1,5 @@
 #include "forge.h"
+#include "../../editor_catalog.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -328,6 +329,8 @@ static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *
 fw_game_module_t forge_module(void)
 {
    return (fw_game_module_t){
+       .editor_groups = "Weapons/forge",
+       .editor_catalog = rogue_editor_catalog,
        .state_size = sizeof(Forge),
        .init = init,
        .event = input,

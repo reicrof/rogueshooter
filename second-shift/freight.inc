@@ -1,0 +1,4 @@
+STOCK(CRATE, Crate)
+STOCK(DRUM, Drum)
+STOCK(REEL, Reel)
+STOCK(TOOLBOX, Toolbox)

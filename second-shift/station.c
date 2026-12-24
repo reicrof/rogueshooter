@@ -30,23 +30,30 @@ static bool read_scenery(Habitat *h, const fw_map_asset_t *asset)
    {
       memcpy(h->roosts, platform, sizeof platform);
       h->scenery = (Scenery){.phone = {3.21f, 0, -3.42f}, .repair = {-5.12f, 0, -4.97f}};
-      return true;
+      // The original station and test shed predate authored service and roost markers.
+      fw_map_marker_position(asset, "Night Call", &h->scenery.phone);
+      fw_map_marker_position(asset, "Repair", &h->scenery.repair);
    }
-   char slug[48];
-   if (fw_map_marker_string(m, "district", slug, sizeof slug) != FW_MAP_STRING)
-      return false;
-   for (unsigned j = 1; j < DISTRICTS; j++)
-      if (!strcmp(destinations[j].slug, slug))
-         h->scenery.district = j;
-   if (!h->scenery.district || !fw_map_marker_position(asset, "Night Call", &h->scenery.phone) ||
-       !fw_map_marker_position(asset, "Repair", &h->scenery.repair) ||
-       (h->scenery.district == NIGHT_MAIL && !fw_map_marker_position(asset, "High line", &h->scenery.track)))
-      return false;
+   else
+   {
+      char slug[48];
+      if (fw_map_marker_string(m, "district", slug, sizeof slug) != FW_MAP_STRING)
+         return false;
+      for (unsigned j = 1; j < DISTRICTS; j++)
+         if (!strcmp(destinations[j].slug, slug))
+            h->scenery.district = j;
+      if (!h->scenery.district || !fw_map_marker_position(asset, "Night Call", &h->scenery.phone) ||
+          !fw_map_marker_position(asset, "Repair", &h->scenery.repair) ||
+          (h->scenery.district == NIGHT_MAIL && !fw_map_marker_position(asset, "High line", &h->scenery.track)))
+         return false;
+   }
    for (unsigned i = 0; i < ROOSTS; i++)
    {
       char name[32], breed[24];
       snprintf(name, sizeof name, "Roost %u", i);
       m = fw_map_marker(asset, name);
+      if (!m && !h->scenery.district)
+         continue;
       Roost *r = &h->roosts[i];
       if (!m || !fw_map_marker_position(asset, name, &r->feet) ||
           fw_map_marker_string(m, "room", r->room, sizeof r->room) != FW_MAP_STRING || !r->room[0] ||
@@ -544,6 +551,7 @@ fw_game_module_t station_module(void)
 {
    static const fw_game_map_ops_t maps = {prepare, activate, release};
    fw_game_module_t m = shift_module();
+   m.editor_groups = "Relay Freight Station";
    m.state_size = sizeof(Station);
    m.maps = &maps;
    m.checkpoint_restored = restored;

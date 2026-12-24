@@ -20,6 +20,14 @@ DATA := $(YARD_SOUNDS) $(addprefix $(OUT)/assets/maps/,$(addsuffix .glb,$(DISTRI
 
 .PHONY: all run art check capture
 all: $(OUT)/second-shift
+GAME_ENTITIES := entities.inc
+include ../editor_catalog.mk
+$(OUT)/editor_catalog.o $(OUT)/fieldwork.entities: freight.inc
+DATA += $(OUT)/fieldwork.entities
+.PHONY: check-entities
+check-entities: $(OUT)/fieldwork.entities
+	python3 test_entities.py $<
+check: check-entities
 run: all
 	cd $(OUT) && DHOP=0 ./second-shift $(ARGS)
 .PHONY: districts
