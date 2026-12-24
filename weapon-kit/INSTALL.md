@@ -1,23 +1,23 @@
-# Fieldwork mesh example
+# Weapon kit setup
 
-The shared Fieldwork checkout has already been updated. Run `make -C weapon-kit run` from RogueShooter. See the [artist workflow](ARTIST_GUIDE.md) for Blender and JSON authoring.
+Build on Linux with Make, Python 3, a C compiler, a C++ linker, SDL3 and a current Fieldwork engine SDK. Rendering needs Vulkan. The comic and Forge examples also need `glslc`. The supplied GLBs work without Blender.
 
-## Using the archive with another checkout
-
-The archive includes an engine source patch, the weapon kit, a Blender library, a pre-exported GLB and rendered examples. It excludes Fieldwork itself, third-party SDKs, Python packages and local build outputs.
-
-The included `fieldwork-mesh-parts.patch` targets clean Fieldwork commit `e9d5f8a4ecc251cd09329e0f5400e815aae7799b`. It excludes local replay changes. On that revision, place the unzipped files in a folder called `RogueShooter` next to `Fieldwork`. With the normal Fieldwork build prerequisites installed, run the following from `RogueShooter`. Skip the first two commands if your engine already provides `fw_renderer_load_parts`.
+From the RogueShooter root, use a sibling Fieldwork checkout to build the SDK once.
 
 ```sh
-git -C ../Fieldwork apply --check ../RogueShooter/fieldwork-mesh-parts.patch
-git -C ../Fieldwork apply ../RogueShooter/fieldwork-mesh-parts.patch
-make -C ../Fieldwork fieldwork test-parts
+make -C ../Fieldwork -j6 fieldwork
 make -C weapon-kit test
+make -C weapon-kit smoke gpu-test comic-test forge-test
 make -C weapon-kit run RECIPE=shotgun
 ```
 
-If you use a different layout, set `ENGINE_DIR` to the absolute Fieldwork source path when running Make in the kit. Rebuild the game host and any dynamic modules together because the public rendering structures changed. The module ABI is 24.
+With a [standalone SDK](../second-shift/README.md#using-a-standalone-sdk), skip the engine build and set `SDK` to the absolute directory containing `libfieldwork.a`, `include/`, `shaders/` and `assets/`. Use a fresh output directory when switching SDKs.
 
-Verified on Linux with Vulkan and Blender 4.0.2. The pre-exported example runs without Blender. The preview uses the normal desktop window manager. On an X11 desktop that waits indefinitely for window placement, `SDL_X11_FORCE_OVERRIDE_REDIRECT=1 make -C weapon-kit run` starts an unmanaged window. That mode may affect keyboard focus. For unattended checks use `make -C weapon-kit smoke` or `make -C weapon-kit gpu-test`.
+```sh
+export SDK=/path/to/release
+make -C weapon-kit OUT=build/release test smoke gpu-test comic-test forge-test
+```
 
-[Watch the progression](examples/shotgun.mp4) · [Read the engine API guide](../../Fieldwork/docs/mesh-parts.md)
+The kit uses the shared [Make settings](../fieldwork.mk). SDL3 development files can come from `pkg-config` or from explicit `SDL_CFLAGS` and `SDL_LIBS`. Set `GLSLC` for a shader compiler outside the PATH. Tests capture frames offscreen. Interactive previews and recordings use desktop windows.
+
+See the [artist workflow](ARTIST_GUIDE.md) for Blender and JSON authoring.

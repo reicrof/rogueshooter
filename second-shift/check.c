@@ -9,8 +9,6 @@ typedef struct
    unsigned frame, step, detour;
    bool gallery, walking, shooting, tour, services, record, collider_overlay;
    uint64_t grain_default, grain_previous;
-   fw_post_shader_t copy;
-   unsigned capture_target;
 } Run;
 
 typedef struct
@@ -97,13 +95,9 @@ static fw_camera_t camera(const fw_game_t *g, float alpha)
 static void overlay(fw_game_t *g, const fw_view_t *v, const fw_scene_draw_t *scene, fw_frame_overlay_t *out)
 {
    Run *s = g->state;
-   if (!s->copy)
-      s->copy = fw_renderer_load_post_shader(g->renderer, "copy.frag", 0);
-   CHECK(s->copy);
    station_module().overlay(g, v, scene, out);
    unsigned count = out->post.count;
-   // Capsule outlines can span multiple passes. Target parity alone can't
-   // tell us whether the overlay ran.
+   // Capsule outlines can span multiple passes.
    s->collider_overlay = count > 2 && !s->station.shift.relay.menu;
    CHECK(
        (count == 2 || (s->station.shift.relay.menu && count == 5) ||
@@ -114,11 +108,7 @@ static void overlay(fw_game_t *g, const fw_view_t *v, const fw_scene_draw_t *sce
       out->ui = NULL;
       out->parts = (fw_parts_t){0};
    }
-   fw_post_pass_t *p = fw_alloc_push_struct_array(g->frame, fw_post_pass_t, count + 1);
-   memcpy(p, out->post.passes, sizeof(*p) * count);
-   p[count] = (fw_post_pass_t){s->copy, NULL};
-   out->post = (fw_post_chain_t){p, count + 1};
-   s->capture_target = count % 2;
+   fw_renderer_capture_next(g->renderer, false);
 }
 static void presented(fw_game_t *g, fw_frame_info_t info)
 {
@@ -127,7 +117,7 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
    if (s->tour)
    {
       snprintf(path, sizeof path, "reel/%04u.png", s->frame);
-      CHECK(readback(g->renderer, info, 0, path));
+      CHECK(readback(g->renderer, info, path));
       if (++s->frame == SDL_arraysize(tour) * SHOT)
          fw_game_exit(g, 0);
       return;
@@ -135,7 +125,7 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
    snprintf(path, sizeof path, "%s.png", views[s->frame].name);
    CHECK(info.width && info.height);
    printf("%s %u parts\n", path, info.parts_visible);
-   CHECK(readback(g->renderer, info, 0, path));
+   CHECK(readback(g->renderer, info, path));
    if (++s->frame == SDL_arraysize(views))
    {
       puts("PASS 12 perspectives on Second Shift");
@@ -424,7 +414,7 @@ static void impact_frame(fw_game_t *g, fw_frame_info_t info)
       char path[80];
       bool wires = test->station.show_colliders;
       snprintf(path, sizeof path, "%s/%04u.png", wires ? "colliders" : "impacts", test->frame);
-      CHECK(readback(g->renderer, info, test->capture_target, path));
+      CHECK(readback(g->renderer, info, path));
    }
    if (!test->record && opening)
    {
@@ -629,7 +619,7 @@ static void tissue_frame(fw_game_t *g, fw_frame_info_t info)
    Run *test = g->state;
    char path[64];
    snprintf(path, sizeof path, "tissue-%u.png", test->frame);
-   CHECK(readback(g->renderer, info, test->capture_target, path));
+   CHECK(readback(g->renderer, info, path));
    if (++test->frame == MINION_TYPES)
       fw_game_exit(g, 0);
 }
@@ -640,7 +630,7 @@ static void sheet_frame(fw_game_t *g, fw_frame_info_t info)
    Habitat *h = test->station.habitat;
    char path[80];
    snprintf(path, sizeof path, "colliders/sheet%u.png", test->frame);
-   CHECK(test->collider_overlay && readback(g->renderer, info, test->capture_target, path));
+   CHECK(test->collider_overlay && readback(g->renderer, info, path));
    snprintf(path, sizeof path, "colliders/sheet%u.txt", test->frame);
    FILE *f = fopen(path, "w");
    CHECK(f);
@@ -750,7 +740,7 @@ static void freight_check(fw_game_t *g, fw_frame_info_t info)
    {
       char path[64];
       snprintf(path, sizeof path, "stock/%04u.png", frame);
-      CHECK(readback(g->renderer, info, test->capture_target, path));
+      CHECK(readback(g->renderer, info, path));
    }
    if (frame == 543)
    {
@@ -882,7 +872,7 @@ static void showcase(fw_game_t *g, fw_frame_info_t info)
    unsigned frame = test->frame++;
    char path[64];
    snprintf(path, sizeof path, "show/%04u.png", frame);
-   CHECK(readback(g->renderer, info, test->capture_target, path));
+   CHECK(readback(g->renderer, info, path));
    if (frame == 24)
       press(SDL_SCANCODE_2);
    if (frame == 113 || frame == 176 || frame == 335 || frame == 412 || frame == 546 || frame == 666 || frame == 758 ||
@@ -989,7 +979,7 @@ static void flight_check(fw_game_t *g, fw_frame_info_t info)
    {
       char path[80];
       snprintf(path, sizeof path, "flight/%04u.png", frame < 208 ? frame : frame < 434 ? frame - 12 : frame - 16);
-      CHECK(readback(g->renderer, info, test->capture_target, path));
+      CHECK(readback(g->renderer, info, path));
    }
    if (frame == 94)
    {
@@ -1216,7 +1206,7 @@ static void grain_check(fw_game_t *g, fw_frame_info_t info)
    }
    if (frame < 4)
       return;
-   uint64_t image = readback(g->renderer, info, test->capture_target, NULL);
+   uint64_t image = readback(g->renderer, info, NULL);
    if (frame <= 10)
       CHECK(s->lab.tuning && !fw_window_captured(g->window) && !s->shift.relay.encounter->run.pending_shot);
    switch (frame)
@@ -1296,7 +1286,7 @@ static void shed_check(fw_game_t *g, fw_frame_info_t info)
       case 9:
          CHECK(lab->active && !lab->map && !strcmp(r->room->name, "Test shed") && s->pacified);
          CHECK(!r->shots && s->shift.tickets == 4);
-         CHECK(readback(g->renderer, info, test->capture_target, "shed.png"));
+         CHECK(readback(g->renderer, info, "shed.png"));
          if (SDL_getenv("SHIFT_HOLD_SHED"))
          {
             printf("SHED READY\n");
@@ -1338,7 +1328,7 @@ static void shed_check(fw_game_t *g, fw_frame_info_t info)
       case 47:
          CHECK(lab->rings > 0 && lab->bulls > 0);
          CHECK(!s->pacified && s->habitat->animals[0].behavior == CHASING);
-         CHECK(readback(g->renderer, info, test->capture_target, "shed-chase.png"));
+         CHECK(readback(g->renderer, info, "shed-chase.png"));
          press(SDL_SCANCODE_TAB);
          break;
       case 50:
@@ -1550,7 +1540,7 @@ static void bench(fw_game_t *g, fw_frame_info_t info)
    {
       char path[80];
       snprintf(path, sizeof path, "pose-%u-%u.png", slot, t);
-      CHECK(readback(g->renderer, info, test->capture_target, path));
+      CHECK(readback(g->renderer, info, path));
    }
    if (t == 138)
    {
@@ -1765,7 +1755,7 @@ static void district_capture(fw_game_t *g, fw_frame_info_t info)
    District d = test->station.shift.scenery.district;
    char path[80];
    snprintf(path, sizeof path, "%s.png", test->frame ? postcards[d][test->frame - 1].name : destinations[d].slug);
-   CHECK(readback(g->renderer, info, test->capture_target, path));
+   CHECK(readback(g->renderer, info, path));
    test->tour = true;
    if (++test->frame > SDL_arraysize(postcards[d]))
       fw_game_exit(g, 0);
@@ -1825,7 +1815,7 @@ static void track_frame(fw_game_t *g, fw_frame_info_t info)
    unsigned length = TRACK * SDL_arraysize(tracks[d]);
    char path[80];
    snprintf(path, sizeof path, "district-tour/%04u.png", (d - 1) * length + test->frame);
-   CHECK(readback(g->renderer, info, test->capture_target, path));
+   CHECK(readback(g->renderer, info, path));
    if (++test->frame == length)
       fw_game_exit(g, 0);
 }
@@ -1834,6 +1824,7 @@ int main(int argc, char **argv)
 {
    RelayOptions options = {.seed = 1219, .map_path = SHIFT_MAP};
    bool stock = argc > 1 && !strcmp(argv[1], "--stock");
+   bool preview = false;
    fw_game_config_t cfg = stock ? relay_config() : shift_config();
    cfg.fixed_frame = true;
    cfg.immediate_present = true;
@@ -1852,6 +1843,7 @@ int main(int argc, char **argv)
       CHECK(d < DISTRICTS);
       options.map_path = destinations[d].path;
       bool capture = !strcmp(argv[1], "--postcards");
+      preview = strcmp(argv[1], "--district") != 0;
       cfg.width = capture ? 1280 : 512;
       cfg.height = capture ? 720 : 288;
       m.camera = capture ? district_camera : relay_camera;
@@ -1868,13 +1860,15 @@ int main(int argc, char **argv)
    }
    else if (argc > 1 && !strcmp(argv[1], "--freight"))
    {
-      cfg.width = SDL_getenv("SHIFT_STOCK_PREVIEW") ? 1024 : 512;
+      preview = SDL_getenv("SHIFT_STOCK_PREVIEW") != NULL;
+      cfg.width = preview ? 1024 : 512;
       cfg.height = cfg.width * 9 / 16;
       m.camera = relay_camera;
       m.presented = freight_check;
    }
    else if (argc > 1 && !strcmp(argv[1], "--menu"))
    {
+      preview = SDL_getenv("SHIFT_MENU_PREVIEW") != NULL;
       cfg.width = 1280;
       cfg.height = 720;
       cfg.immediate_present = false;
@@ -1884,6 +1878,7 @@ int main(int argc, char **argv)
    }
    else if (argc > 1 && !strcmp(argv[1], "--tissue"))
    {
+      preview = true;
       cfg.width = 1360;
       cfg.height = 560;
       m.fixed_update = NULL;
@@ -1895,6 +1890,7 @@ int main(int argc, char **argv)
    }
    else if (argc > 1 && !strcmp(argv[1], "--collider-sheet"))
    {
+      preview = true;
       cfg.width = 1440;
       cfg.height = 1080;
       m.init = start_sheet;
@@ -1906,6 +1902,7 @@ int main(int argc, char **argv)
    }
    else if (argc > 1 && !strcmp(argv[1], "--tour"))
    {
+      preview = true;
       m.init = init_tour;
       m.event = NULL;
       m.fixed_update = set_time;
@@ -1913,6 +1910,7 @@ int main(int argc, char **argv)
    else if (
        argc > 1 && (!strcmp(argv[1], "--gibs") || !strcmp(argv[1], "--impacts") || !strcmp(argv[1], "--colliders")))
    {
+      preview = strcmp(argv[1], "--gibs") != 0;
       if (!strcmp(argv[1], "--colliders"))
          m.init = record_colliders;
       else if (!strcmp(argv[1], "--impacts"))
@@ -1927,14 +1925,16 @@ int main(int argc, char **argv)
    }
    else if (argc > 1 && (!strcmp(argv[1], "--flight") || !strcmp(argv[1], "--ragwing")))
    {
-      cfg.width = !strcmp(argv[1], "--flight") ? 1120 : 512;
-      cfg.height = !strcmp(argv[1], "--flight") ? 630 : 288;
-      m.init = !strcmp(argv[1], "--flight") ? flight_record : flight_start;
+      preview = !strcmp(argv[1], "--flight");
+      cfg.width = preview ? 1120 : 512;
+      cfg.height = preview ? 630 : 288;
+      m.init = preview ? flight_record : flight_start;
       m.camera = flight_camera;
       m.presented = flight_check;
    }
    else if (argc > 1 && !strcmp(argv[1], "--showcase"))
    {
+      preview = true;
       cfg.width = 960;
       cfg.height = 540;
       m.camera = relay_camera;
@@ -1951,6 +1951,7 @@ int main(int argc, char **argv)
    }
    else if (argc > 1 && !strcmp(argv[1], "--shed"))
    {
+      preview = SDL_getenv("SHIFT_HOLD_SHED") != NULL;
       m.camera = relay_camera;
       m.presented = shed_check;
       cfg.title = "Second Shift / Test shed verification";
@@ -1974,5 +1975,6 @@ int main(int argc, char **argv)
       if (!strcmp(argv[1], "--services"))
          m.init = services;
    }
+   cfg.offscreen = !preview;
    return fw_game_run(&cfg, &m, &options);
 }

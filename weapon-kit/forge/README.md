@@ -75,4 +75,4 @@ To edit the model, save changes to [forge.blend](../art/forge.blend), run `make 
 
 ## Verification
 
-Run `make -C weapon-kit test forge-test` to check the recipe and exercise the native controls using scripted pointer and key events. The latter uses Vulkan and writes 26 frames to `weapon-kit/build/outpost/forge`. Run `make -C weapon-kit forge-reel` to record an MP4 with the chart and live model. The capture harness replays the engine's UI batch onto a readable GPU target after the final ink pass.
+Run `make -C weapon-kit test forge-test` to check the recipe and exercise the native controls using scripted pointer and key events. The latter uses Vulkan and writes 26 frames to `weapon-kit/build/outpost/forge`. Run `make -C weapon-kit forge-reel` to record an MP4 with the chart and live model. The capture harness requests a frame with UI from the Fieldwork SDK.

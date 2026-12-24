@@ -20,7 +20,7 @@ This C11 preview uses Fieldwork's public mesh API for Forge, Meridian, the shotg
 
 ## Try it
 
-These commands run from this folder on Linux with Python 3, Make, a C compiler and a C++ linker. The default layout places `RogueShooter` and `Fieldwork` side by side. If needed, build the SDK first with `make -C ../../Fieldwork fieldwork`. The kit uses the debug SDK, its shaders and UI atlas, and SDL3 from pkg-config or the engine's local SDK. Override `ENGINE_DIR`, `SDK` or `SDL_LIBS` for another layout. Use a fresh `OUT` directory when switching SDK builds.
+These commands run from this folder on Linux with Python 3, Make, a C compiler and a C++ linker. The default layout places `RogueShooter` and `Fieldwork` side by side. To build with an [installed engine SDK](INSTALL.md), set `SDK` to its absolute path. If needed, build the SDK first with `make -C ../../Fieldwork fieldwork`. The kit uses the debug SDK, its shaders and UI atlas, and SDL3 from pkg-config or the engine's local SDK. Override `ENGINE_DIR`, `SDK` or `SDL_LIBS` for another layout. Use a fresh `OUT` directory when switching SDK builds.
 
 ```sh
 make test
@@ -40,7 +40,7 @@ The preview opens on the sawed-off. **Press S, then M** for a quarter-speed jump
 | S | Toggle quarter speed |
 | Space, Esc | Use the item or exit |
 
-`make smoke` presents four frames per recipe and exits. It uses an unmanaged X11 window to keep automated tests from waiting for window placement. The interactive preview uses the normal desktop window manager. If SDL waits for placement, try `SDL_X11_FORCE_OVERRIDE_REDIRECT=1 make run`. That setting can affect keyboard focus.
+`make smoke` renders four frames per recipe and exits. Like `make gpu-test`, `make comic-test` and `make forge-test`, it uses Fieldwork's `fw_game_config_t.offscreen` option with SDL3 and Vulkan. These tests leave desktop focus and the mouse alone. Interactive previews and reel recordings still use desktop windows.
 
 For a terminal-only inspection, run `make list` for the input order, then use any row below. The inspector prints the resolved form, action, stats and selected socket positions sampled during a morph from rank zero.
 
@@ -181,7 +181,7 @@ if (ready && wk_sample(&item, tick, fw_game_alpha(game), &pose))
 ```
 
 - **Simulation.** Embed `wk_state_t` in the existing inventory record in the level world. Use one unpaused tick counter for upgrades, actions and rendering. Use `wk_resolve` for current stats and `wk_begin` for a value snapshot including cooldown. A caller can use `wk_stat(&event, "shells", &value)`. Decide in game code how capacity changes affect current ammo. The preview stores transient state in `game->state` and has no checkpoint support.
-- **Game hooks.** In this Fieldwork checkout, [Relay's encounter code](../../Fieldwork/src/relay/encounter.c) owns shot timing and hit effects. Make one system responsible for cooldown when adapting `relay_shoot`. [Relay's view](../../Fieldwork/src/relay/view.c) and [the rooms game](../../Fieldwork/src/rooms.c) call `relay_carbine`. These are integration points for `wk_overlay`. Those sources have no new weapon integration.
+- **Game hooks.** [Second Shift's stock encounter code](../second-shift/relay/encounter.c) owns the original shot timing and hit effects. [The arsenal](../second-shift/arsenal.c) handles equipped weapons and uses the local controller for aiming. Keep one source of truth for each weapon's cooldown.
 - **Box rendering.** In `build_scene` use `ctx->alpha` and write `wk_world_batch` into one slot of the game's existing rigid batches. Allocate all batch slots together with `fw_scene_rigid_batches`. In `overlay` use the same sampled pose with the camera transform. These paths borrow frame memory. Repeated scene builds do not advance any timers. Both adapters are draw-only.
 - **Sockets.** `wk_socket(&pose, "muzzle")` returns a node in grip space. Its `base` and `tip` can drive cosmetic effects. Check its `visibility` and transform into the destination space. Use the simulation snapshot and authoritative aim, reach or throw origin for gameplay. Rendering may be interpolated or skipped.
 - **Direct manipulation.** `wk_drive(&item, ranks)` accepts four floats in recipe input order, with zero for unused axes. It applies the interpolated channels immediately. The caller animates the vector. `wk_retarget` can resume ordinary integer upgrades from that pose. The new `fraction` field changes the binary layout of `wk_state_t`. Rebuild consumers and version any serialized state.
@@ -189,7 +189,7 @@ if (ready && wk_sample(&item, tick, fw_game_alpha(game), &pose))
 
 ## Rendering an authored library
 
-Build Fieldwork and the kit against the same headers and shaders. The mesh API changed the size of the public scene and overlay structs. Rebuild hot modules together with their host. In this checkout the mesh patch has already been applied.
+Use headers, shaders and the engine archive from the same SDK build.
 
 ```c
 // Initialize host state after equipping an item. Reuse a library by path across variants.
@@ -212,6 +212,6 @@ In a part, `keys` maps Blender names to visual channels with values from zero to
 
 ## Verification
 
-`make test` validates the JSON and GLB binding names with Python and runs the headless C tests. `make smoke` opens the preview briefly and visits every recipe. `make gpu-test` uses engine-internal readback in a separate test executable and saves six PNGs under `build`. It checks that two instances can morph independently, that weights of zero, one-half and one yield different rendered frames, and that invalid transforms and weights are rejected. It checks culling, shadow counts and the overlay path. `make reel` records the sample progression with FFmpeg. The readback targets are for development in a complete Fieldwork checkout with SDL3 headers.
+`make test` validates the JSON and GLB binding names with Python and runs the headless C tests. `make smoke` visits every recipe offscreen. `make gpu-test` uses the public Fieldwork frame capture API and saves six PNGs under `build`. It checks that two instances can morph independently, that weights of zero, one-half and one yield different rendered frames, and that invalid transforms and weights are rejected. It checks culling, shadow counts and the overlay path. `make reel` records the sample progression with FFmpeg. Capture targets use SDL3 to save the returned RGBA pixels as PNGs.
 
 For the eight supplied recipes, [test.c](test.c) evaluates 6,768 rank combinations and compares 22,260 adjacent upgrades. Each changes the dimensions or placement of a drawable box. It checks intermediate poses, interrupted upgrades, reversals, action timing, copied state, sockets and Fieldwork submissions. [test_catalog.py](test_catalog.py) exercises the compiler. The GPU smoke test verifies frame presentation and profile visibility counts. These checks do not measure visual quality, test every pairwise transition or exercise an integrated combat loop.

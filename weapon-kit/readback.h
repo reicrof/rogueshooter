@@ -1,6 +1,8 @@
 #pragma once
-// Test-only GPU readback. The interactive modules depend only on the public SDK.
-#include "fieldwork/renderer_internal.h"
+// SDL handles test input and PNG encoding. Fieldwork owns the GPU resources.
+#include <fieldwork/renderer.h>
+#include <fieldwork/replay.h>
+#include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #define CHECK(e)                                                                        \
@@ -12,30 +14,19 @@
          exit(1);                                                                       \
       }                                                                                 \
    } while (0)
-static uint64_t readback(fw_renderer_t *r, fw_frame_info_t info, unsigned target, const char *path)
+static uint64_t readback(fw_renderer_t *r, fw_frame_info_t info, const char *path)
 {
-   SDL_GPUTransferBufferCreateInfo create = {
-       .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = 4 * info.width * info.height};
-   SDL_GPUTransferBuffer *data = SDL_CreateGPUTransferBuffer(r->gpu, &create);
-   SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(r->gpu);
-   CHECK(data && cmd);
-   SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-   SDL_GPUTextureRegion region = {.texture = r->post_targets[target], .w = info.width, .h = info.height, .d = 1};
-   SDL_DownloadFromGPUTexture(copy, &region, &(SDL_GPUTextureTransferInfo){.transfer_buffer = data});
-   SDL_EndGPUCopyPass(copy);
-   CHECK(SDL_SubmitGPUCommandBuffer(cmd) && SDL_WaitForGPUIdle(r->gpu));
-   void *rgba = SDL_MapGPUTransferBuffer(r->gpu, data, false);
-   CHECK(rgba);
-   uint64_t hash = fw_replay_hash_bytes(0, rgba, create.size);
+   size_t bytes = (size_t)info.width * info.height * 4;
+   void *rgba = malloc(bytes);
+   CHECK(rgba && fw_renderer_read_capture(r, info.width, info.height, rgba, bytes));
+   uint64_t hash = fw_replay_hash_bytes(0, rgba, bytes);
    if (path)
    {
-      bool bgr = SDL_GetGPUSwapchainTextureFormat(r->gpu, r->window) == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
       SDL_Surface *s = SDL_CreateSurfaceFrom(
-          info.width, info.height, bgr ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32, rgba, info.width * 4);
+          info.width, info.height, SDL_PIXELFORMAT_RGBA32, rgba, info.width * 4);
       CHECK(s && SDL_SavePNG(s, path));
       SDL_DestroySurface(s);
    }
-   SDL_UnmapGPUTransferBuffer(r->gpu, data);
-   SDL_ReleaseGPUTransferBuffer(r->gpu, data);
+   free(rgba);
    return hash;
 }

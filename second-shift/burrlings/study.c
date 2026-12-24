@@ -56,7 +56,6 @@ typedef struct
    GibBurst burst;
    bool broken;
    unsigned seed;
-   fw_post_shader_t copy;
    unsigned frame, subject;
    float t, seconds;
    Mode mode;
@@ -457,9 +456,8 @@ static bool start(fw_game_t *g)
             return false;
       }
    }
-   s->copy = fw_renderer_load_post_shader(g->renderer, "copy.frag", 0);
    clock_frame(s);
-   return s->copy && fw_window_capture(g->window, false);
+   return fw_window_capture(g->window, false);
 }
 static void event(fw_game_t *g, const fw_game_event_t *ev)
 {
@@ -545,13 +543,14 @@ static void overlay(fw_game_t *g, const fw_view_t *v, const fw_scene_draw_t *sce
    Study *s = g->state;
    float *params = fw_alloc_push_struct_array(g->frame, float, 4);
    memset(params, 0, 4 * sizeof(float));
-   fw_post_pass_t *p = fw_alloc_push_struct_array(g->frame, fw_post_pass_t, 3);
+   fw_post_pass_t *p = fw_alloc_push_struct_array(g->frame, fw_post_pass_t, 2);
    if (s->broken)
       params[0] = .67f * (1 - ease(0, .107f, elapsed_burst(s)));
    p[0] = (fw_post_pass_t){s->shift.print, params};
    p[1] = (fw_post_pass_t){s->shift.smooth, NULL};
-   p[2] = (fw_post_pass_t){s->copy, NULL};
-   out->post = (fw_post_chain_t){p, 3};
+   out->post = (fw_post_chain_t){p, 2};
+   if (s->mode != LIVE)
+      fw_renderer_capture_next(g->renderer, false);
    if (s->mode == LIVE && !s->hide)
    {
       Sample v = sample(s);
@@ -598,7 +597,7 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
    if (finishes(s))
    {
       snprintf(path, sizeof path, s->mode == FINISHES ? "ends/%04u.png" : "ends/pose%04u.png", s->frame);
-      CHECK(readback(g->renderer, info, 0, path));
+      CHECK(readback(g->renderer, info, path));
       if (++s->frame == SUBJECTS * (s->mode == FINISHES ? FINISH_SHOT : SDL_arraysize(finish_stills)))
          fw_game_exit(g, 0);
       else
@@ -609,7 +608,7 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
       snprintf(path, sizeof path, "%s%u.png", names[s->subject], s->frame % (unsigned)SDL_arraysize(stills[0]));
    else
       snprintf(path, sizeof path, "eye-reel/%04u.png", s->frame);
-   CHECK(readback(g->renderer, info, 0, path));
+   CHECK(readback(g->renderer, info, path));
    unsigned count = ((const Launch *)g->launch)->first_only ? 1 : SUBJECTS;
    if (++s->frame == count * (s->mode == FILM ? SHOT : SDL_arraysize(stills[0])))
       fw_game_exit(g, 0);

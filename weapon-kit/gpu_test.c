@@ -1,5 +1,3 @@
-// Test-only readback, following Fieldwork tests/pbr.c. The application only uses the public SDK.
-#include "fieldwork/renderer_internal.h"
 #include "fieldwork/game.h"
 #include "weapon.h"
 #include "studio.h"
@@ -10,9 +8,10 @@
 static uint64_t capture(fw_renderer_t *r, fw_render_frame_t *frame, unsigned expected, const char *path)
 {
    fw_frame_info_t info;
+   fw_renderer_capture_next(r, false);
    CHECK(fw_renderer_frame(r, frame, &info));
    CHECK(info.width && info.height && info.parts_visible == expected);
-   return readback(r, info, 0, path);
+   return readback(r, info, path);
 }
 // Slow playback at 30 frames per second. The only cut changes recipes.
 static void reel(fw_game_t *g, fw_render_frame_t f, const fw_part_library_t *lib)
@@ -62,9 +61,7 @@ static void check(fw_game_t *g, bool paused)
    fw_part_pose_t socket;
    CHECK(body && key >= 0 && fw_part_weight(body, "armored") >= 0 && fw_part_weight(body, "missing") == -1);
    CHECK(fw_part_socket(body, "optic_mount", &socket) && fabsf(socket.origin.z + .055f) < 1e-5f);
-   fw_post_pass_t post = {fw_renderer_load_post_shader(r, "bloom_down.frag", 16), (float[4]){0}};
-   CHECK(post.shader);
-   fw_render_frame_t f = {.overlay.post = {&post, 1}};
+   fw_render_frame_t f = {0};
    f.view = fw_game_view(g, (fw_camera_t){.eye = {0, .175f, 2}, .pitch = -.087f, .ortho_height = .54f});
    studio(&f.scene);
    uint64_t empty = capture(r, &f, 0, NULL);
@@ -142,7 +139,8 @@ int main(int argc, char **argv)
    bool record = argc == 2 && !strcmp(argv[1], "--record");
    fw_hdr_t hdr = {.pbr = true, .exposure_ev = .16f};
    fw_game_config_t cfg = {
-       .title = "Fieldwork part checks", .width = 1200, .height = 448, .fixed_frame = true, .hdr = &hdr};
+       .title = "Fieldwork part checks", .width = 1200, .height = 448,
+       .fixed_frame = true, .offscreen = !record, .hdr = &hdr};
    fw_game_module_t module = {.state_size = 1, .fixed_update = check, .build_scene = scene};
    return fw_game_run(&cfg, &module, &record);
 }

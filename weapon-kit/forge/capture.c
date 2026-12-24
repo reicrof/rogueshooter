@@ -7,13 +7,10 @@
 typedef struct
 {
    Forge forge;
-   fw_post_shader_t copy;
    unsigned frame;
    uint64_t hash[LANDMARKS];
 } Test;
 
-// The normal preview draws UI on the swapchain last. Keep the same postprocessed
-// image in a readable texture, then replay the engine's uploaded UI batch there.
 static void overlay(fw_game_t *g, const fw_view_t *v, const fw_scene_draw_t *d, fw_frame_overlay_t *out)
 {
    Test *s = g->state;
@@ -23,33 +20,7 @@ static void overlay(fw_game_t *g, const fw_view_t *v, const fw_scene_draw_t *d, 
       CHECK(!out->ui);
    else
       CHECK(out->ui && out->ui->count > 100 && out->ui->count < FW_UI_WORKSPACE_QUADS);
-   fw_post_pass_t *p = fw_alloc_push_struct_array(g->frame, fw_post_pass_t, 3);
-   memcpy(p, out->post.passes, sizeof(*p) * 2);
-   p[2] = (fw_post_pass_t){s->copy, NULL};
-   out->post = (fw_post_chain_t){p, 3};
-}
-static void capture_ui(fw_renderer_t *r, const fw_ui_canvas_t *ui)
-{
-   SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(r->gpu);
-   CHECK(cmd);
-   SDL_GPUColorTargetInfo color = {
-       .texture = r->post_targets[0], .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE};
-   SDL_GPUDepthStencilTargetInfo depth = {
-       .texture = r->depth,
-       .load_op = SDL_GPU_LOADOP_DONT_CARE,
-       .store_op = SDL_GPU_STOREOP_DONT_CARE,
-       .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
-       .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE};
-   SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
-   CHECK(pass);
-   SDL_BindGPUGraphicsPipeline(pass, r->overlay);
-   SDL_BindGPUFragmentSamplers(pass, 0, &(SDL_GPUTextureSamplerBinding){r->ui_atlas, r->linear_sampler}, 1);
-   float size[4] = {ui->width, ui->height, 1.f / r->atlas_width, 1.f / r->atlas_height};
-   SDL_PushGPUVertexUniformData(cmd, 0, size, sizeof(size));
-   SDL_BindGPUVertexBuffers(pass, 0, &(SDL_GPUBufferBinding){r->quads, 0}, 1);
-   SDL_DrawGPUPrimitives(pass, 6, ui->count, 0, 0);
-   SDL_EndGPURenderPass(pass);
-   CHECK(SDL_SubmitGPUCommandBuffer(cmd));
+   fw_renderer_capture_next(g->renderer, true);
 }
 
 static void pointer(fw_game_t *g, fw_game_event_type_t type, float x, float y)
@@ -245,11 +216,6 @@ static void update(fw_game_t *g, bool paused)
 {
    (void)paused;
    Test *s = g->state;
-   if (!s->copy)
-   {
-      s->copy = fw_renderer_load_post_shader(g->renderer, "copy.frag", 0);
-      CHECK(s->copy);
-   }
    Layout l = forge_layout(fw_game_viewport(g));
    CaptureMode record = *(const CaptureMode *)g->launch;
    if (record == STORY_REEL || record == ASTRAL_REEL)
@@ -264,8 +230,6 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
    Test *s = g->state;
    CaptureMode record = *(const CaptureMode *)g->launch;
    CHECK(info.parts_visible > 3 && fw_renderer_asset_stats(g->renderer).sun_shadow_instances);
-   if (!s->forge.hide)
-      capture_ui(g->renderer, &s->forge.ui);
    char path[80];
    if (record)
    {
@@ -274,7 +238,7 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
    }
    else
       snprintf(path, sizeof path, "forge/frame-%02u.png", s->frame);
-   uint64_t hash = readback(g->renderer, info, 0, path);
+   uint64_t hash = readback(g->renderer, info, path);
    if (!record && s->frame && s->frame <= LANDMARKS)
    {
       for (unsigned i = 0; i < s->frame - 1; i++)
@@ -301,6 +265,7 @@ int main(int argc, char **argv)
    config.width = 1280;
    config.height = 720;
    config.fixed_frame = config.immediate_present = true;
+   config.offscreen = record == FIXTURES;
    fw_game_module_t module = forge_module();
    module.state_size = sizeof(Test);
    module.fixed_update = update;

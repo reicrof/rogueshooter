@@ -1,23 +1,14 @@
-# Native RogueShooter Relay module with a private shader directory.
-ENGINE_DIR ?= ../../Fieldwork
+# Second Shift owns its gameplay and shader overrides.
+include ../fieldwork.mk
 KIT ?= ../weapon-kit
-SDK ?= $(ENGINE_DIR)/build/debug
 OUT ?= build
-RELAY := $(ENGINE_DIR)/src/relay
-GLSLC ?= $(if $(wildcard $(ENGINE_DIR)/.sdk/bin/glslc),$(ENGINE_DIR)/.sdk/bin/glslc,glslc)
-SDL_LIBS ?= $(shell pkg-config --libs sdl3 2>/dev/null || echo "$(ENGINE_DIR)/.sdk/lib/libSDL3.a")
-CPPFLAGS += -I$(ENGINE_DIR)/src -I$(KIT) -I$(OUT)
-# The headless physics adapter consumes only the installed C API.
-$(OUT)/physics_check.o $(OUT)/fragments.o $(OUT)/game-gibs.o: CPPFLAGS := -I$(SDK)/include
-# GPU capture accesses the SDK's renderer struct, which omits debug fields in release.
-ifneq ($(filter release release-%,$(notdir $(SDK))),)
-CPPFLAGS += -DNDEBUG
-endif
+include gameplay.mk
+CPPFLAGS += $(FW_INCLUDES) -I$(KIT) -I$(OUT)
 CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
 LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
-COMMON := $(addprefix $(OUT)/,play.o encounter.o level.o view.o weapon.o shift.o station.o menu.o backdrop.o workshop.o arsenal.o sound.o hands.o handling.o pursuit.o freight.o ragwing.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
-SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv)) $(OUT)/shaders/grain.frag.spv $(OUT)/shaders/smooth.frag.spv $(OUT)/shaders/copy.frag.spv
-SHADERS += $(OUT)/shaders/game/backdrop_blur.frag.spv $(OUT)/shaders/game/backdrop_grade.frag.spv
+COMMON := $(GAMEPLAY) $(addprefix $(OUT)/,station.o menu.o backdrop.o workshop.o arsenal.o sound.o hands.o handling.o pursuit.o freight.o ragwing.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
+SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv))
+SHADERS += $(addprefix $(OUT)/shaders/,grain.frag.spv smooth.frag.spv backdrop_blur.frag.spv backdrop_grade.frag.spv)
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
 GUNS := $(addprefix $(OUT)/assets/,forge.glb lever.glb shotgun.glb sidearm.glb revolver.glb melee.glb throwable.glb)
@@ -53,13 +44,14 @@ ragwing:
 art: shed gloves ragwing sounds freight
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P art/equipment.py
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath art/create_shift.py)" -- "$(abspath assets)"
+CHECK := DHOP=0 SDL_AUDIO_DRIVER=dummy ./check
 check: $(OUT)/check physics-check check-routes
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 ./check
+	cd $(OUT) && $(CHECK)
 $(OUT)/second-shift: $(OUT)/main.o $(COMMON) | $(DATA)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/check: $(OUT)/check.o $(COMMON) | $(DATA)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
-$(OUT)/check.o: CPPFLAGS += -I$(ENGINE_DIR)/.sdk/include $(shell pkg-config --cflags sdl3 2>/dev/null)
+$(OUT)/check.o: CPPFLAGS += $(SDL_CFLAGS)
 $(OUT)/catalog.inc: $(KIT)/compile_catalog.py $(wildcard $(KIT)/recipes/*.json $(KIT)/assets/*.glb)
 	@mkdir -p $(@D)
 	python3 $< $(KIT)/recipes $@ --assets $(KIT)/assets
@@ -79,23 +71,20 @@ $(OUT)/closeup.glsl: underfoot/closeup.frag Makefile
 	sed -e '/^#version/d' -e 's/void main/void backdrop/' $< > $@
 $(OUT)/shaders/pbr_map.frag.spv: burrlings/debris.frag $(OUT)/base.glsl $(OUT)/closeup.glsl Makefile
 	@mkdir -p $(@D)
-	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -Ishaders -I$(KIT)/comic -I$(OUT) -MD -MF $@.d -o $@ $<
+	$(GLSLC) -O $(FW_GLSL) -Ishaders -I$(KIT)/comic -I$(OUT) -MD -MF $@.d -o $@ $<
 $(OUT)/shaders/pbr_skinned.frag.spv: burrlings/skin.frag burrlings/pigment.glsl Makefile
 	@mkdir -p $(@D)
-	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -I$(KIT)/comic -MD -MF $@.d -o $@ $<
-vpath %.c $(RELAY) $(KIT) $(ENGINE_DIR)/src/game
-$(OUT)/shaders/game/%.frag.spv: $(ENGINE_DIR)/shaders/game/%.frag
-	@mkdir -p $(@D)
-	$(GLSLC) -O $< -o $@
-$(OUT)/%.o: %.c Makefile
+	$(GLSLC) -O $(FW_GLSL) -I$(KIT)/comic -MD -MF $@.d -o $@ $<
+vpath weapon.c $(KIT)
+$(OUT)/%.o: %.c Makefile gameplay.mk ../fieldwork.mk
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
-$(OUT)/shaders/%.frag.spv: shaders/%.frag
+$(OUT)/shaders/%.frag.spv: shaders/%.frag Makefile
 	@mkdir -p $(@D)
-	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -I$(KIT)/comic -MD -MF $@.d -o $@ $<
-$(OUT)/shaders/%.frag.spv: $(KIT)/comic/%.frag
+	$(GLSLC) -O $(FW_GLSL) -I$(KIT)/comic -MD -MF $@.d -o $@ $<
+$(OUT)/shaders/%.frag.spv: $(KIT)/comic/%.frag Makefile
 	@mkdir -p $(@D)
-	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -MD -MF $@.d -o $@ $<
+	$(GLSLC) -O $(FW_GLSL) -MD -MF $@.d -o $@ $<
 $(OUT)/shaders/%.spv: $(SDK)/shaders/%.spv Makefile
 	@mkdir -p $(@D)
 	@cp $< $@
@@ -111,18 +100,21 @@ sounds:
 $(OUT)/assets/audio/%.wav: assets/audio/%.wav
 	@mkdir -p $(@D)
 	cp $< $@
-$(OUT)/assets/%: $(ENGINE_DIR)/assets/%
+$(OUT)/assets/ui/%: $(SDK)/assets/ui/%
+	@mkdir -p $(@D)
+	cp $< $@
+$(OUT)/assets/audio/CREDITS.md: assets/audio/CREDITS.md
 	@mkdir -p $(@D)
 	cp $< $@
 # A shader can move from a game override to the SDK between builds.
 # Only load dependency files for sources we still compile locally.
 LOCAL_FRAGMENTS := $(notdir $(wildcard shaders/*.frag $(KIT)/comic/*.frag)) pbr_skinned.frag pbr_map.frag
--include $(wildcard $(OUT)/*.d) $(addprefix $(OUT)/shaders/,$(addsuffix .spv.d,$(sort $(LOCAL_FRAGMENTS))))
+-include $(wildcard $(OUT)/*.d $(OUT)/relay/*.d) $(addprefix $(OUT)/shaders/,$(addsuffix .spv.d,$(sort $(LOCAL_FRAGMENTS))))
 
 .PHONY: check-districts postcards district-tour district-video
 check-districts: $(OUT)/check
 	cd $(OUT) && for map in $(DISTRICTS); do \
-	  DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --district "$$map" || exit 1; \
+	  $(CHECK) --district "$$map" || exit 1; \
 	done
 postcards: $(OUT)/check
 	cd $(OUT) && for map in $(DISTRICTS); do \
@@ -149,17 +141,17 @@ $(TITLE):text='NIGHT MAIL':enable='gte(n,384)'" \
 	  -frames:v 1 -q:v 2 examples/districts.jpg
 
 check-routes: $(OUT)/check check-districts
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --menu
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --freight
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --grain
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --ragwing
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --shed
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --weapons
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --ai
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --gibs
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --lower
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --upper
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 SDL_AUDIO_DRIVER=dummy ./check --services
+	cd $(OUT) && $(CHECK) --menu
+	cd $(OUT) && $(CHECK) --freight
+	cd $(OUT) && $(CHECK) --grain
+	cd $(OUT) && $(CHECK) --ragwing
+	cd $(OUT) && $(CHECK) --shed
+	cd $(OUT) && $(CHECK) --weapons
+	cd $(OUT) && $(CHECK) --ai
+	cd $(OUT) && $(CHECK) --gibs
+	cd $(OUT) && $(CHECK) --lower
+	cd $(OUT) && $(CHECK) --upper
+	cd $(OUT) && $(CHECK) --services
 
 capture: $(OUT)/check
 	mkdir -p $(OUT)/reel examples
@@ -170,13 +162,12 @@ video:
 	ffmpeg -loglevel error -y -framerate 30 -i $(OUT)/reel/%04d.png -frames:v 588 -an -c:v libx264 -crf 17 -pix_fmt yuv420p -movflags +faststart examples/second-shift.mp4
 
 .PHONY: package check-routes video
-NOTICES := pcg/LICENSE.txt qu3e/LICENSE.txt recastnavigation/License.txt
-$(OUT)/licenses/%: $(ENGINE_DIR)/vendor/%
+NOTICES := pcg/LICENSE.txt qu3e/LICENSE.txt recastnavigation/License.txt stb/LICENSE.txt ltc/LICENSE.txt cgltf.txt
+$(OUT)/licenses/%: $(SDK)/licenses/%
 	@mkdir -p $(@D)
 	cp $< $@
 
 package: all $(OUT)/assets/ui/FONT-LICENSE $(OUT)/assets/audio/CREDITS.md $(addprefix $(OUT)/licenses/,$(NOTICES))
-	sed -n '/cgltf is distributed under MIT license/,$$p' $(ENGINE_DIR)/vendor/cgltf/cgltf.h > $(OUT)/licenses/cgltf.txt
 	cp README.md $(OUT)/README.md
 	tar -czf Second-Shift-linux-x86_64.tar.gz -C $(OUT) second-shift README.md licenses assets/ui/FONT-LICENSE assets/audio/CREDITS.md $(sort $(DATA:$(OUT)/%=%))
 

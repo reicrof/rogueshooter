@@ -2,7 +2,7 @@
 
 [Watch the crossing](../examples/crossing/crossing.mp4) · [Compare five styles](../examples/crossing/studies.jpg) · [Original outpost capture](../examples/outpost/outpost.mp4) · [Wireframe](../examples/outpost/wire.png)
 
-From the RogueShooter root, run `make -C weapon-kit comic`. This Linux/Vulkan target uses the sibling Fieldwork source tree, its mesh-parts SDK, SDL3 and glslc. If the SDK hasn't been built, run `make -C ../Fieldwork fieldwork` first. The four GLBs are supplied. Blender is optional.
+From the RogueShooter root, run `make -C weapon-kit comic`. This Linux/Vulkan target uses the [Fieldwork engine SDK](../INSTALL.md), SDL3 and glslc. If the SDK hasn't been built, run `make -C ../Fieldwork fieldwork` first. The four GLBs are supplied. Blender is optional.
 
 Start at the crossing in **Kiln**. Drag past the signal keeper and switch styles to compare the same pose. Press **V**, **B**, then **M** to see a heat band run along the shotgun during the upgrade. Press **F11** to inspect the triangles while the model turns.
 
@@ -68,7 +68,7 @@ NuSan's [Lava Temple](https://www.shadertoy.com/view/WtyXDt) inspired the thin c
 
 ## Renderer
 
-The app stages shaders in `build/outpost/shaders` next to the executable. The regular preview and other Fieldwork programs keep the stock shaders. Only the GPU capture tool uses private renderer headers.
+The app stages shaders in `build/outpost/shaders` next to the executable. The regular preview and other Fieldwork programs keep the stock shaders. The capture tool requests the processed scene through the public frame capture API.
 
 1. [scene.c](scene.c) submits the set and articulated character as world parts. It samples the active weapon recipe for either a view model or a world object on the turntable. The engine's part vertex shader applies the pose and shape keys before lighting.
 2. [pbr_map.frag](pbr_map.frag) uses the GLB base color, metallic and roughness factors, deformed normals, view direction and Fieldwork sun shadow map. It chooses discrete color bands and places narrow reflections on steel. The opaque RGBA16F target stores display colors and signed view depth. Negative depth marks shaded pixels.

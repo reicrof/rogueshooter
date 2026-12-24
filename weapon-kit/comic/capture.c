@@ -57,21 +57,16 @@ static const char *const frames[] = {
 typedef struct
 {
    Outpost scene;
-   fw_post_shader_t copy;
+   bool started;
    unsigned frame;
    uint64_t hashes[SDL_arraysize(frames)];
 } Capture;
 
 static void capture_overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *draw, fw_frame_overlay_t *out)
 {
-   Capture *run = g->state;
    outpost_module().overlay(g, view, draw, out);
    CHECK(out->post.count == 2);
-   // Append an identity pass so the original output is in post_targets[0].
-   fw_post_pass_t *passes = fw_alloc_push_struct_array(g->frame, fw_post_pass_t, 3);
-   memcpy(passes, out->post.passes, 2 * sizeof(*passes));
-   passes[2] = (fw_post_pass_t){run->copy, NULL};
-   out->post = (fw_post_chain_t){passes, 3};
+   fw_renderer_capture_next(g->renderer, false);
 }
 
 static void set_level(Outpost *s, uint8_t rank)
@@ -414,10 +409,9 @@ static void prepare(fw_game_t *g, bool paused)
 {
    (void)paused;
    Capture *run = g->state;
-   if (!run->copy)
+   if (!run->started)
    {
-      run->copy = fw_renderer_load_post_shader(g->renderer, "copy.frag", 0);
-      CHECK(run->copy);
+      run->started = true;
       press(g, FW_KEY_H);
       CHECK(run->scene.hide);
    }
@@ -430,10 +424,7 @@ static void prepare(fw_game_t *g, bool paused)
       reel(&run->scene, run->frame);
    else
       fixture(g, run->frame);
-   bool wires = !record && run->frame == 11;
-   if (wires != (renderer_wireframe_stats(g->renderer) != NULL))
-      renderer_toggle_wireframe(g->renderer);
-   CHECK(wires == (renderer_wireframe_stats(g->renderer) != NULL));
+   CHECK(fw_renderer_set_wireframe(g->renderer, !record && run->frame == 11));
 }
 
 static void presented(fw_game_t *g, fw_frame_info_t info)
@@ -441,7 +432,7 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
    Capture *s = g->state;
    CaptureMode record = *(const CaptureMode *)g->launch;
    CHECK(info.width && info.height && info.parts_visible >= (s->scene.inspect ? 5u : 4u));
-   if (!renderer_wireframe_stats(g->renderer))
+   if (record || s->frame != 11)
       CHECK(fw_renderer_asset_stats(g->renderer).sun_shadow_instances > 0);
    char path[80];
    if (record)
@@ -452,7 +443,7 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
    }
    else
       snprintf(path, sizeof path, "%s.png", frames[s->frame]);
-   uint64_t hash = readback(g->renderer, info, 0, path);
+   uint64_t hash = readback(g->renderer, info, path);
    if (!record)
    {
       for (unsigned j = 0; j < s->frame; j++)
@@ -483,6 +474,7 @@ int main(int argc, char **argv)
    fw_game_config_t cfg = outpost_config();
    cfg.fixed_frame = true;
    cfg.immediate_present = true;
+   cfg.offscreen = record == FIXTURES;
    fw_game_module_t module = outpost_module();
    module.state_size = sizeof(Capture);
    module.fixed_update = prepare;

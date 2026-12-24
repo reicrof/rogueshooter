@@ -3,7 +3,7 @@
 #include "sound.h"
 #include "fragments.h"
 #include "freight.h"
-#include "game/backdrop.h"
+#include "backdrop.h"
 
 enum
 {

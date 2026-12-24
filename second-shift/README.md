@@ -1,6 +1,6 @@
 # RogueShooter / Second Shift
 
-The last electric is leaving Platform 12. Cross the station, find the amber core and fight through the generating hall to reach the freight quay. Choose the station or one of three additional districts on the title screen. All four maps use Fieldwork's Relay game mode. Concourse and its saves stay separate.
+The last electric is leaving Platform 12. Cross the station, find the amber core and fight through the generating hall to reach the freight quay. Choose the station or one of three additional districts on the title screen. All four maps use the [gameplay code in this repository](relay/).
 
 ## Play on Linux
 
@@ -134,18 +134,31 @@ Restarting begins a fresh run and clears the phone and tickets.
 
 ## Build from the workspace
 
-The source directory is `RogueShooter/second-shift`. It expects the sibling Fieldwork tree with the mesh parts and debris APIs and the existing weapon kit. Build that SDK first with `make -C ../Fieldwork fieldwork` from the RogueShooter root. The game reads collision metadata directly from the supplied GLBs. Only the final link uses a C++ driver. The Linux build needs the same SDL3 and GLSL tools as the kit.
+RogueShooter owns the game, its maps, sound effects, menu shaders and the [weapon kit](../weapon-kit/). The [relay](relay/) directory contains the controller, level rules, encounters, camera, HUD and stock carbine. It started from the Relay sample and evolves here independently. Changes to Foundry's rooms have no effect on this build.
+
+Build from the RogueShooter root on Linux with Make, Python 3, a C compiler, a C++ linker, SDL3, Vulkan and `glslc`. The default layout looks for the Fieldwork engine SDK in `../Fieldwork/build/debug`. Build or update it with the first command.
 
 ```sh
-make -C ../Fieldwork fieldwork
+make -C ../Fieldwork -j6 fieldwork
+make -C second-shift -j6
+make -C second-shift check
 make -C second-shift run
 ```
 
-To use just the map with a standard RogueShooter build, run the following command from the RogueShooter project root. The stock build uses its own lighting, carbine and wardens. The station services, animated railcars, custom dusk shaders, Inspectors and morphing gun are included in the dedicated build.
+### Using a standalone SDK
+
+On the engine machine, run `make -j6 package-sdk MODE=release` from the Fieldwork root. Copy `build/release/fieldwork-sdk.tar.gz` to a Linux machine with the same architecture. From the RogueShooter root, extract it into an empty directory and set `SDK` to that directory.
 
 ```sh
-../Fieldwork/build/debug/rogueshooter --room relay --map "$PWD/second-shift/assets/maps/second-shift.glb"
+export SDK="$PWD/build/fieldwork-sdk"
+mkdir -p "$SDK"
+tar -xzf /path/to/fieldwork-sdk.tar.gz -C "$SDK"
+make -C second-shift -j6 OUT=build/release
+make -C second-shift OUT=build/release check
+make -C second-shift OUT=build/release package
 ```
+
+[The shared Make settings](../fieldwork.mk) use `pkg-config sdl3` and `glslc` on the PATH, with support for the sibling checkout's local tools. Set `SDL_CFLAGS`, `SDL_LIBS` and `GLSLC` for a separate toolchain. Use a fresh `OUT` when switching SDKs. The game, its checks, the weapon kit and the optional creature studies use only public engine headers and SDK resources. All playable maps are supplied as GLBs.
 
 ### Regenerate the districts
 
@@ -164,15 +177,17 @@ Set `ROGUELIKE` and `PLANNER` on the districts command to override the project a
 - `art/districts.json` specifies five main rooms, one service branch, interior stamps, cover and enemy weights. `art/districts.py` passes the profile and seeds 4, 79 and 11 to the planner, then builds geometry, collision and encounters in Blender. The `CUTS` entries pair each seed with its room names and elevations.
 - Saltworks uses the Karst kit's socket checks for the twelve modules in its two dam rooms. These rooms need opposite north and south exits and custom upper and lower spawn positions. Check the connectors, landmarks and spawn points again when changing seeds.
 - The GLB marker `District` stores the map name and seed. `Roost 0` through `Roost 8` store each minion's room and breed. `Night Call` and `Repair` position services. Night Mail also places the moving train with `High line`.
-- `check-districts` drives the player through combat, the core choice, the service detour and extraction in each district. `postcards` captures stills and `district-tour` records a silent camera tour to `examples/districts.mp4` with FFmpeg, drawtext and Ubuntu fonts. All three tasks open test windows.
+- `check-districts` drives the player through combat, the core choice, the service detour and extraction in each district. `postcards` captures stills and `district-tour` records a silent camera tour to `examples/districts.mp4` with FFmpeg, drawtext and Ubuntu fonts.
 
 ### Edit and verify
+
+`make check`, `make check-routes`, `make check-districts` and individual checks such as `./check --menu` use Fieldwork's `fw_game_config_t.offscreen` option. Scripted input exercises capture and release without taking desktop focus or moving your pointer. These checks need a matching Fieldwork SDK, SDL3's offscreen driver and Vulkan. The game, explicit previews and recording commands still open their usual windows.
 
 - `grain_defaults` in `shift.c` sets the starting values in hundredths of a pixel, percent and metres. The material shaders use the mesh UVs so the grain follows the paint. `shaders/paper.glsl` blends two fixed scales based on the area covered by a pixel. The sky uses view direction. Palette-only meshes and parts without UVs stay clean. Give new props a continuous UV patch per face to pick up the effect. Run `./check --grain` from the build directory to verify all three controls against the rendered frames.
 - `shaders/grain.frag` handles the final ink, glow, vignette and muzzle flash. By then alpha holds outline and emission data. Apply depth-dependent texture before that resolve. To check motion, run `make -C second-shift district-tour`, open `examples/districts.mp4` and watch the ramp and the red shutter during the second Saltworks shot.
 - `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `make -C second-shift art` to regenerate the environment, actors, gloves and the sidearm, revolver, melee and throwable libraries. Save hand edits separately.
 - `assets/maps/second-shift.glb` contains the static level. The hidden box helpers are both collision and navigation inputs. The `relay_room` and `relay_kind` properties on empty nodes define encounters. `assets/shift-actors.glb` contains the moving train and the Inspector's coat and boots.
-- `shift.c` connects those assets and the Forge model to the existing Relay controller. `shaders/` contains the sky, painted materials, safety stripes and print finish. The build shares the weapon kit's noise, outline resolve and antialiasing code.
+- `shift.c` connects those assets and the Forge model to the local [game controller](relay/play.c). `shaders/` contains the sky, painted materials, safety stripes and print finish. The build shares the weapon kit's noise, outline resolve and antialiasing code.
 - `art/ragwing.py` builds the nine live parts, their deformation targets, collider helpers and the spray. Run `make -C second-shift ragwing` to rebuild `assets/ragwing.glb` in Blender. The lip and cheek curves define the bite. Each tooth and the exposed interior follow the same jaw movement. `ragwing.c` handles flight, banking and the handoff to physics. The same build target runs `art/ragwing_sound.py` to regenerate the impact sound. Run `make -C second-shift flight` to capture the close-up, burst, dive and group in Fieldwork at 60 fps. The video mixes the in-game sounds at the two verified hit frames to keep them in sync during GPU readback.
 - `muscle` in `art/ragwing.py` paints the heart and cut surfaces. It uses the atlas and vessel functions in `burrlings/tissue.py`. Keep the shell and glowing markings in the palette strip and the separate spray palette intact. Run `./check --tissue` from the build directory to inspect the jaw, heart and abdomen together in `tissue-4.png`.
 - `station.c` loads the district markers and manages minions and debris. The original station uses the `platform` array for positions and facing angles. Keep the two extra trim boxes in `prepare` aligned with the enamel table and turbine wall panel if you edit the station.

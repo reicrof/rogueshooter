@@ -294,6 +294,7 @@ int main(int argc, char **argv)
        .title = "Fieldwork   /   Weapon study",
        .resizable = true,
        .fixed_frame = smoke,
+       .offscreen = smoke,
        .width = 1080,
        .height = 675};
    fw_game_module_t module = {

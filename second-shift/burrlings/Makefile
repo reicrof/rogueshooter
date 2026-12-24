@@ -1,13 +1,12 @@
 # Optional study. Reuses the game's build products and never changes the level.
 OUT := ../build
-FW := ../../../Fieldwork
-SDL_LIBS := $(shell pkg-config --libs sdl3 2>/dev/null || echo "$(FW)/.sdk/lib/libSDL3.a")
-SDL_INCLUDE := -I$(FW)/.sdk/include $(shell pkg-config --cflags sdl3 2>/dev/null)
+include ../../fieldwork.mk
+include ../gameplay.mk
 .PHONY: all base art run poses movie export tissue verify
 all: base
 	$(MAKE) $(OUT)/burr/burrlings
 base:
-	$(MAKE) -C .. all
+	$(MAKE) -C .. all OUT="$(abspath $(OUT))" SDK="$(abspath $(SDK))"
 art:
 	blender -b --factory-startup -noaudio -t 4 --python-exit-code 1 -P "$(abspath build.py)"
 	$(MAKE) verify
@@ -26,10 +25,10 @@ $(OUT)/gib_shapes.inc: gib_shapes.py $(wildcard assets/gibs/*.glb)
 	mkdir -p $(OUT)
 	python3 $< $@
 $(OUT)/gibs.o: gibs.c gibs.h $(OUT)/gib_shapes.inc Makefile
-	$(CC) -DGIB_STUDY -std=gnu11 -O2 -Wall -Wextra -Werror -I$(OUT) -I$(FW)/src -c $< -o $@
+	$(CC) -DGIB_STUDY -std=gnu11 -O2 -Wall -Wextra -Werror -I$(OUT) $(FW_INCLUDES) -c $< -o $@
 $(OUT)/burrlings.o: study.c gibs.h ../shift.h Makefile $(OUT)/eye_contacts.inc
-	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -Werror -I$(OUT) -I.. -I../../weapon-kit -I$(FW)/src $(SDL_INCLUDE) -c $< -o $@
-$(OUT)/burr/burrlings: $(addprefix $(OUT)/,burrlings.o gibs.o play.o encounter.o level.o view.o weapon.o shift.o) $(FW)/build/debug/libfieldwork.a | stage
+	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -Werror -I$(OUT) -I.. -I../../weapon-kit $(FW_INCLUDES) $(SDL_CFLAGS) -c $< -o $@
+$(OUT)/burr/burrlings: $(addprefix $(OUT)/,burrlings.o gibs.o) $(GAMEPLAY) $(SDK)/libfieldwork.a | stage
 	$(CXX) $^ $(SDL_LIBS) -pthread -ldl -lm -o $@
 run: all
 	cd $(OUT)/burr && DHOP=0 ./burrlings
@@ -47,12 +46,12 @@ stage:
 	cp $(OUT)/shaders/*.spv $(OUT)/burr/shaders/
 	sed -e '/^#version/d' -e 's/void main/void paintScene/' ../shaders/pbr_map.frag > $(OUT)/burr/base.glsl
 	sed -e '/^#version/d' -e 's/void main/void backdrop/' ../underfoot/closeup.frag > $(OUT)/burr/closeup.glsl
-	$(FW)/.sdk/bin/glslc -O -I$(FW)/shaders -I../shaders -I../../weapon-kit/comic -I$(OUT)/burr debris.frag -o $(OUT)/burr/shaders/pbr_map.frag.spv
-	$(FW)/.sdk/bin/glslc -O -I$(FW)/shaders -I../shaders -I../../weapon-kit/comic skin.frag -o $(OUT)/burr/shaders/pbr_skinned.frag.spv
+	$(GLSLC) -O $(FW_GLSL) -I../shaders -I../../weapon-kit/comic -I$(OUT)/burr debris.frag -o $(OUT)/burr/shaders/pbr_map.frag.spv
+	$(GLSLC) -O $(FW_GLSL) -I../shaders -I../../weapon-kit/comic skin.frag -o $(OUT)/burr/shaders/pbr_skinned.frag.spv
 
 .PHONY: effects bake
 $(OUT)/gib-trace: trace.c gibs.h $(OUT)/gibs.o
-	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I$(FW)/src $< $(OUT)/gibs.o -lm -o $@
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror $(FW_INCLUDES) $< $(OUT)/gibs.o -lm -o $@
 bake: $(OUT)/gib-trace
 	python3 gib_bake.py $<
 effects: all

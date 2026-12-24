@@ -1,10 +1,8 @@
-ENGINE_DIR ?= ../../Fieldwork
-SDK ?= $(ENGINE_DIR)/build/debug
+include ../fieldwork.mk
 OUT ?= build
 CC ?= cc
 LIB := $(SDK)/libfieldwork.a
-SDL_LIBS ?= $(shell pkg-config --libs sdl3 2>/dev/null || echo "$(ENGINE_DIR)/.sdk/lib/libSDL3.a")
-CPPFLAGS += -I$(OUT) -I$(SDK)/include -I$(ENGINE_DIR)/src
+CPPFLAGS += -I$(OUT) $(FW_INCLUDES)
 CFLAGS += -std=c11 -Wall -Wextra -Werror -O1 -g
 LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
 RECIPES := $(sort $(wildcard recipes/*.json))
@@ -31,7 +29,7 @@ run: $(OUT)/preview
 	$< "$(RECIPE)"
 
 smoke: $(OUT)/preview
-	DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 $< --smoke
+	DHOP=0 $< --smoke
 
 $(OUT)/shaders: | $(OUT)
 	ln -s "$(abspath $(SDK)/shaders)" "$@"
@@ -65,8 +63,7 @@ $(OUT)/inspect: $(OUT)/inspect.o $(OUT)/weapon.o $(LIB)
 
 -include $(wildcard $(OUT)/*.d)
 
-# Internal readback only in the GPU test. The interactive app uses the public headers.
-$(OUT)/gpu_test.o: CPPFLAGS := -I$(ENGINE_DIR)/src -I$(ENGINE_DIR)/.sdk/include -I$(OUT)
+$(OUT)/gpu_test.o: CPPFLAGS += $(SDL_CFLAGS)
 $(OUT)/gpu_test: $(OUT)/gpu_test.o $(OUT)/weapon.o $(LIB) | $(OUT)/preview
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
@@ -78,19 +75,18 @@ reel: $(OUT)/gpu_test
 
 .PHONY: gpu-test
 gpu-test: $(OUT)/gpu_test
-	cd $(OUT) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 ./gpu_test
+	cd $(OUT) && DHOP=0 ./gpu_test
 
 # This executable carries its own shader family. build/shaders is a link to the
 # shared SDK and must never be the destination for the comic shaders.
 INK := $(OUT)/outpost
-GLSLC ?= $(if $(wildcard $(ENGINE_DIR)/.sdk/bin/glslc),$(ENGINE_DIR)/.sdk/bin/glslc,glslc)
 INK_SHADERS := $(patsubst comic/%.frag,$(INK)/shaders/%.frag.spv,$(wildcard comic/*.frag))
 STOCK_SHADERS := $(filter-out $(INK_SHADERS),$(patsubst $(SDK)/%,$(INK)/%,$(wildcard $(SDK)/shaders/*.spv)))
 INK_WEAPONS := $(INK)/assets/shotgun.glb $(INK)/assets/lever.glb
 INK_DATA := $(INK_SHADERS) $(STOCK_SHADERS) $(INK)/assets/ui/type.r8 $(INK_WEAPONS) $(INK)/assets/outpost.glb $(INK)/assets/crossing.glb
 $(INK)/shaders/%.frag.spv: comic/%.frag Makefile
 	@mkdir -p $(@D)
-	$(GLSLC) -O -I$(ENGINE_DIR)/shaders -MD -MF $@.d -o $@ $<
+	$(GLSLC) -O $(FW_GLSL) -MD -MF $@.d -o $@ $<
 $(INK)/shaders/%.spv: $(SDK)/shaders/%.spv
 	@mkdir -p $(@D)
 	@cp $< $@
@@ -106,7 +102,7 @@ $(INK)/assets/%.glb: comic/%.glb
 $(INK)/%.o: comic/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) -I. $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
-$(INK)/capture.o: CPPFLAGS += -I$(ENGINE_DIR)/.sdk/include $(shell pkg-config --cflags sdl3 2>/dev/null)
+$(INK)/capture.o: CPPFLAGS += $(SDL_CFLAGS)
 $(INK)/outpost: $(INK)/main.o $(INK)/scene.o $(OUT)/weapon.o $(LIB) | $(INK_DATA)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(INK)/capture: $(INK)/capture.o $(INK)/scene.o $(OUT)/weapon.o $(LIB) | $(INK_DATA)
@@ -123,7 +119,7 @@ comic: $(INK)/outpost
 lever: $(INK)/outpost
 	cd $(INK) && DHOP=0 ./outpost --lever
 comic-test: $(INK)/capture
-	cd $(INK) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 ./capture
+	cd $(INK) && DHOP=0 ./capture
 comic-reel: $(INK)/capture
 	mkdir -p $(INK)/frames
 	cd $(INK) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 ./capture --record
@@ -147,7 +143,7 @@ $(FORGE)/%.o: forge/%.c Makefile
 	$(CC) -I. $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 $(INK)/workbench: $(FORGE)/main.o $(FORGE_OBJ) $(LIB) | $(FORGE_DATA)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
-$(FORGE)/capture.o: CPPFLAGS += -I$(ENGINE_DIR)/.sdk/include $(shell pkg-config --cflags sdl3 2>/dev/null)
+$(FORGE)/capture.o: CPPFLAGS += $(SDL_CFLAGS)
 $(INK)/forge-capture: $(FORGE)/capture.o $(FORGE_OBJ) $(LIB) | $(FORGE_DATA)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 -include $(wildcard $(FORGE)/*.d)
@@ -156,7 +152,7 @@ forge-build: $(INK)/workbench
 forge: $(INK)/workbench
 	cd $(INK) && DHOP=0 ./workbench
 forge-test: $(INK)/forge-capture
-	cd $(INK) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 ./forge-capture
+	cd $(INK) && DHOP=0 ./forge-capture
 forge-reel: $(INK)/forge-capture
 	mkdir -p $(INK)/forge/frames
 	cd $(INK) && DHOP=0 SDL_X11_FORCE_OVERRIDE_REDIRECT=1 ./forge-capture --record
