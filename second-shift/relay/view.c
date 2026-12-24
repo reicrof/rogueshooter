@@ -2,6 +2,7 @@
 #include "carbine.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define INK 0x111f28f4
 #define PAPER 0xf5efdcff
@@ -115,8 +116,52 @@ void relay_scene(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    relay_draw(app->encounter, ctx, scene);
 }
 
+// Show authored spawns, including newly placed objects, without creating
+// gameplay bodies or starting the encounter.
+static void preview(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
+{
+   const fw_map_marker_t *markers = fw_map_markers(ctx->editor_map);
+   unsigned capacity = 0, wardens = 0, count = 0;
+   for (const fw_map_marker_t *m = markers; m; m = m->next)
+      ++capacity;
+   fw_instance_t *actors = fw_alloc_push_struct_array(ctx->frame, fw_instance_t, capacity);
+   fw_instance_t *boxes = fw_alloc_push_struct_array(ctx->frame, fw_instance_t, capacity);
+   for (const fw_map_marker_t *m = markers; m; m = m->next)
+   {
+      char kind[24];
+      if (fw_map_marker_string(m, "relay_kind", kind, sizeof(kind)) != FW_MAP_STRING)
+         continue;
+      const float *t = m->transform;
+      fw_vec3_t center = fw_vec3(t[12], t[13], t[14]);
+      if (!strcmp(kind, "warden"))
+      {
+         actors[wardens] = box(center, fw_vec3(1, 1, 1), fw_vec3(.92f, .34f, .18f), FW_PANEL);
+         actors[wardens++].yaw = atan2f(t[8], t[10]);
+      }
+      else if (!strcmp(kind, "gate"))
+      {
+         fw_vec3_t size = {fabsf(t[0]) + fabsf(t[4]) + fabsf(t[8]), fabsf(t[1]) + fabsf(t[5]) + fabsf(t[9]),
+                           fabsf(t[2]) + fabsf(t[6]) + fabsf(t[10])};
+         boxes[count++] = box(center, size, fw_vec3(.65f, .37f, .19f), FW_HAZARD);
+      }
+      else if (!strcmp(kind, "core"))
+         boxes[count++] = box(center, fw_vec3(.7f, .7f, .7f), fw_vec3(1.6f, .88f, .22f), FW_SIGNAL);
+      else if (!strcmp(kind, "exit"))
+         boxes[count++] = box(fw_add(center, fw_vec3(0, 1.2f, 0)), fw_vec3(.2f, 2.4f, .2f), fw_vec3(.3f, 1.4f, 1), FW_SIGNAL);
+   }
+   fw_rigid_batch_t *batches = fw_scene_rigid_batches(scene, ctx->frame, 2);
+   batches[0] = (fw_rigid_batch_t){
+       .mesh = relay_warden_mesh, .palette = warden_palette, .poses = actors, .count = wardens, .flags = FW_RIGID_DRAW};
+   batches[1] = fw_rigid_boxes(boxes, count);
+}
+
 void relay_draw(const RelayEncounter *encounter, const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
 {
+   if (ctx->editor_map)
+   {
+      preview(ctx, scene);
+      return;
+   }
    const RelayRun *r = &encounter->run;
    fw_vec3_t player = fw_entity_pose(ctx->entities, r->player, ctx->alpha).position;
    fw_rigid_batch_t *batches = fw_scene_rigid_batches(scene, ctx->frame, 2);

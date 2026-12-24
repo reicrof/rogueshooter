@@ -22,13 +22,30 @@ static const Roost platform[ROOSTS] = {
     {RAGWING, {2.31f, 1.97f, -57.76f}, -.38f, "Freight Quay"},
 };
 
+static bool read_roost(const fw_map_asset_t *asset, unsigned i, bool fallback, Roost *r)
+{
+   char name[32], breed[24];
+   snprintf(name, sizeof name, "Roost %u", i);
+   const fw_map_marker_t *m = fw_map_marker(asset, name);
+   *r = fallback ? platform[i] : (Roost){0};
+   if (!m)
+      return fallback;
+   if (fw_map_marker_string(m, "room", r->room, sizeof r->room) != FW_MAP_STRING || !r->room[0] ||
+       fw_map_marker_string(m, "breed", breed, sizeof breed) != FW_MAP_STRING)
+      return false;
+   r->feet = fw_vec3(m->transform[12], m->transform[13], m->transform[14]);
+   r->breed = 0;
+   while (r->breed < BURRLINGS && strcmp(breeds[r->breed], breed))
+      r->breed++;
+   return r->breed != RAGWING || !strcmp(breed, "Ragwing");
+}
+
 // Keep marker values in the map host. The source GLB can go away after activation.
 static bool read_scenery(Habitat *h, const fw_map_asset_t *asset)
 {
    const fw_map_marker_t *m = fw_map_marker(asset, "District");
    if (!m)
    {
-      memcpy(h->roosts, platform, sizeof platform);
       h->scenery = (Scenery){.phone = {3.21f, 0, -3.42f}, .repair = {-5.12f, 0, -4.97f}};
       // The original station and test shed predate authored service and roost markers.
       fw_map_marker_position(asset, "Night Call", &h->scenery.phone);
@@ -48,23 +65,8 @@ static bool read_scenery(Habitat *h, const fw_map_asset_t *asset)
          return false;
    }
    for (unsigned i = 0; i < ROOSTS; i++)
-   {
-      char name[32], breed[24];
-      snprintf(name, sizeof name, "Roost %u", i);
-      m = fw_map_marker(asset, name);
-      if (!m && !h->scenery.district)
-         continue;
-      Roost *r = &h->roosts[i];
-      if (!m || !fw_map_marker_position(asset, name, &r->feet) ||
-          fw_map_marker_string(m, "room", r->room, sizeof r->room) != FW_MAP_STRING || !r->room[0] ||
-          fw_map_marker_string(m, "breed", breed, sizeof breed) != FW_MAP_STRING)
+      if (!read_roost(asset, i, !h->scenery.district, &h->roosts[i]))
          return false;
-      r->breed = 0;
-      while (r->breed < BURRLINGS && strcmp(breeds[r->breed], breed))
-         r->breed++;
-      if (r->breed == RAGWING && strcmp(breed, "Ragwing"))
-         return false;
-   }
    return true;
 }
 
@@ -442,6 +444,15 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    for (unsigned i = 0; i < ROOSTS; i++)
    {
       const Minion *b = &s->habitat->animals[i];
+      Minion idle;
+      if (ctx->editor_map)
+      {
+         Roost r;
+         if (!read_roost(ctx->editor_map, i, !s->habitat->scenery.district, &r))
+            continue;
+         idle = (Minion){.breed = r.breed, .feet = r.feet, .previous = r.feet, .yaw = r.yaw, .previous_yaw = r.yaw};
+         b = &idle;
+      }
       float scale = minion_scale(b->breed);
       fw_vec3_t feet = b->struck ? b->feet : fw_lerp(b->previous, b->feet, ctx->alpha);
       fw_vec3_t offset = fw_sub(ctx->view->camera.eye, feet);
@@ -498,10 +509,8 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
          models[scene->model_batch_count++] =
              (fw_model_batch_t){.model = s->model[b->breed], .instances = pose, .count = 1};
       }
-      if (b->struck)
-      {
+      if (b->struck || ctx->editor_map)
          continue;
-      }
       fw_instance_t *box = fw_alloc_push_struct(ctx->frame, fw_instance_t);
       *box = (fw_instance_t){
           .center = fw_add(feet, fw_vec3(0, .115f * scale, 0)),
@@ -512,7 +521,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       pick->flags = FW_RIGID_PICK;
       pick->entities = &b->id;
    }
-   if (s->habitat->freight.count)
+   if (s->habitat->freight.count || ctx->editor_map)
       count += freight_draw(ctx, parts + count, &rigid[scene->rigid_count++], scene, lights);
    scene->parts = (fw_parts_t){parts, count};
    arsenal_world(ctx, scene);

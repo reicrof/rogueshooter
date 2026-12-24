@@ -249,7 +249,8 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    unsigned count = s->scenery.district ? 0 : 1;
    if (s->scenery.district == NIGHT_MAIL)
    {
-      cars[0].origin = fw_add(s->scenery.track, fw_vec3(fmodf(t * 9.1f + 50, 146) - 73, 0, 0));
+      fw_vec3_t track = fw_scene_marker_position(ctx, "High line", s->scenery.track);
+      cars[0].origin = fw_add(track, fw_vec3(fmodf(t * 9.1f + 50, 146) - 73, 0, 0));
       b[0].count = 1;
       count = 1;
    }
@@ -259,14 +260,14 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       const fw_rigid_batch_t *a = &rigid[i];
       if (a->mesh.parts != relay_warden_mesh.parts || !a->count)
          continue;
-      rigid[i].flags = FW_RIGID_PICK;
+      rigid[i].flags = a->entities ? FW_RIGID_PICK : 0;
       fw_part_pose_t *coats = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, a->count);
       fw_part_pose_t *boots = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, 2 * a->count);
       for (unsigned j = 0; j < a->count; j++)
       {
          const fw_instance_t *actor = a->poses + j;
          float yaw = actor->yaw, c = -cosf(yaw), d = -sinf(yaw);
-         fw_vec3_t velocity = fw_entity_velocity(ctx->entities, a->entities[j]);
+         fw_vec3_t velocity = a->entities ? fw_entity_velocity(ctx->entities, a->entities[j]) : (fw_vec3_t){0};
          float speed = fminf(1, fw_dot(velocity, velocity));
          float phase = t * 7.5f + j * 2.33f;
          fw_part_pose_t p = fw_part_identity();

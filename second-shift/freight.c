@@ -36,11 +36,9 @@ static const fw_hull_t *spool(fw_alloc_t *storage, fw_vec3_t size)
    return fw_hull_create(storage, ring, 24);
 }
 
-bool freight_read(Freight *f, fw_game_map_t *map)
+static bool read_stock(Freight *f, const fw_map_asset_t *asset)
 {
-   f->items = fw_world_array(map->level, Cargo, FREIGHT_MAX);
-   f->records = fw_world_ref(map->level, f->items);
-   for (const fw_map_marker_t *m = fw_map_markers(map->asset); m; m = m->next)
+   for (const fw_map_marker_t *m = fw_map_markers(asset); m; m = m->next)
    {
       char name[32];
       fw_map_property_t prop = fw_map_marker_string(m, "freight", name, sizeof name);
@@ -53,12 +51,31 @@ bool freight_read(Freight *f, fw_game_map_t *map)
          k++;
       if (k == STOCK_TYPES)
          return false;
-      if ((k == DRUM || k == REEL) && !f->hulls[k] && !(f->hulls[k] = spool(map->storage, sizes[k])))
-         return false;
       f->bases[f->count] = fw_vec3(m->transform[12], m->transform[13], m->transform[14]);
       f->items[f->count++].type = k;
    }
    return true;
+}
+
+bool freight_read(Freight *f, fw_game_map_t *map)
+{
+   f->items = fw_world_array(map->level, Cargo, FREIGHT_MAX);
+   f->records = fw_world_ref(map->level, f->items);
+   if (!read_stock(f, map->asset))
+      return false;
+   for (unsigned i = 0; i < f->count; ++i)
+   {
+      Stock k = f->items[i].type;
+      if ((k == DRUM || k == REEL) && !f->hulls[k] && !(f->hulls[k] = spool(map->storage, sizes[k])))
+         return false;
+   }
+   return true;
+}
+
+static fw_vec3_t center_of(fw_vec3_t base, Stock k)
+{
+   base.y += .006f + .5f * (k == REEL ? sizes[k].x : sizes[k].y);
+   return base;
 }
 
 void freight_save(const Freight *f, fw_game_t *g, CargoSave *saved)
@@ -84,8 +101,7 @@ bool freight_spawn(Freight *f, RelayEncounter *e, const CargoSave *saved)
       if (f->hulls[k])
          shape = (fw_shape_t){.type = FW_COLLIDER_CONVEX, .convex = {f->hulls[k], 1}};
       fw_rigid_t body = {.shapes = &shape, .count = 1, .free_rotation = true};
-      fw_vec3_t center = f->bases[i];
-      center.y += .006f + .5f * (k == REEL ? sizes[k].x : sizes[k].y);
+      fw_vec3_t center = center_of(f->bases[i], k);
       if (k == REEL)
       {
          body.axis = fw_vec3(0, 0, 1);
@@ -137,6 +153,13 @@ unsigned freight_draw(
 {
    const Station *s = ctx->state;
    const Freight *f = &s->habitat->freight;
+   if (ctx->editor_map)
+   {
+      Freight *draft = fw_alloc_push_struct(ctx->frame, Freight);
+      draft->items = fw_alloc_push_struct_array(ctx->frame, Cargo, FREIGHT_MAX);
+      if (read_stock(draft, ctx->editor_map))
+         f = draft;
+   }
    if (!f->count)
       return 0;
    fw_part_pose_t *poses = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, f->count);
@@ -151,7 +174,19 @@ unsigned freight_draw(
          const Cargo *c = &f->items[i];
          if (c->type != k)
             continue;
-         fw_part_pose_t p = transform(fw_entity_pose(ctx->entities, c->id, ctx->alpha));
+         fw_part_pose_t p;
+         if (c->id.value)
+            p = transform(fw_entity_pose(ctx->entities, c->id, ctx->alpha));
+         else
+         {
+            p = fw_part_identity();
+            p.origin = center_of(f->bases[i], k);
+            if (k == REEL)
+            {
+               p.x = fw_vec3(0, 1, 0);
+               p.y = fw_vec3(-1, 0, 0);
+            }
+         }
          poses[n] = p;
          fw_vec3_t d = fw_sub(ctx->view->camera.eye, p.origin);
          if (fw_dot(d, d) < 42 && scene->light_count < FW_MAX_VISIBLE_LIGHTS)
