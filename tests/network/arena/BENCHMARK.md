@@ -102,9 +102,9 @@ Run from the repository root after building Relay. Each command writes a
 CSV and the raw logs into a new comparison directory.
 
 ```sh
-python3 tests/network/arena/compare.py build/network/arena/relay --variants baseline boost distant both --cases 1024 --repeat 2
-python3 tests/network/arena/compare.py build/network/arena/relay --variants baseline both --cases 512 256 24 --repeat 2
-python3 tests/network/arena/compare.py build/network/arena/relay --variants baseline both --cases join100 --seconds 7 --repeat 3
+python3 tests/network/arena/compare.py zig-out/bin/relay/relay --variants baseline boost distant both --cases 1024 --repeat 2
+python3 tests/network/arena/compare.py zig-out/bin/relay/relay --variants baseline both --cases 512 256 24 --repeat 2
+python3 tests/network/arena/compare.py zig-out/bin/relay/relay --variants baseline both --cases join100 --seconds 7 --repeat 3
 ```
 
 ## Replication and input delivery, wire version 2
@@ -245,7 +245,7 @@ From the RogueShooter root, run the following on Linux.
 
 ```sh
 python3 tests/network/arena/compare.py old/relay new/relay --repeat 2 --seconds 8
-make -C tests/network/arena test test-network test-reconnect
+zig build test-arena test-relay-network test-relay-reconnect
 ```
 
 The driver writes per-process logs and `summary.csv` to a fresh directory.

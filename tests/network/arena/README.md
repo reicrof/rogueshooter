@@ -20,22 +20,15 @@ The launcher defaults to `--mac charles@neo.local` and `--port 41490`. It uses
 the SSH connection's IPv4 addresses, compiles locally and in a temporary folder
 on the Mac, and runs unit checks on both. Keep the launcher running. Closing
 either window ends the pair. The launcher removes its temporary Mac folder on
-exit. Local builds and per-machine logs are under `build/network/arena/`.
+exit. Local builds and per-machine logs are under `zig-out/bin/relay/`.
 
-Windowed tests need a graphical login and OpenGL 2.1. Builds need C11,
-C++17, make, pkg-config and the same OpenSSL 3 dependency as Fieldwork
-networking. Linux uses SDL2 for the test window and Fieldwork's SDL3
-development files for the core build. The Mac uses Homebrew SDL3, Apple
-Clang and `openssl@3`. SSH needs a trusted host key and noninteractive
+Windowed tests need a graphical login and OpenGL 2.1. Install Zig 0.16.0, Python 3, the OpenGL development files and the OpenSSL CLI for local certificates. The build uses Fieldwork's SDL3 and transport libraries on both machines. SSH needs a trusted host key and noninteractive
 login. The launcher creates a temporary self-signed certificate for
 the host's address. Only the public certificate crosses SSH. Use a trusted
 private LAN. Relay assigns seats from each client's first valid input and
 has no player account authentication.
 
-The Makefile looks for a sibling Fieldwork checkout with `network.mk`,
-then the networking worktree. Set `ENGINE=/absolute/path/to/Fieldwork`
-to override it. `make -s -C tests/network/arena engine-path` prints the
-selected directory. The Mac gets a temporary source copy from this path.
+The build reads the sibling Fieldwork checkout at `../Fieldwork`. The launcher stages the Zig manifests and required sources in a temporary folder on the other machine.
 
 ## Play
 
@@ -183,8 +176,8 @@ error in movement over one tick, including corrections when data arrives.
 To compare the host policies on Linux, run from the repository root
 
 ```sh
-make -C tests/network/arena all
-python3 tests/network/arena/compare.py build/network/arena/relay \
+zig build relay
+python3 tests/network/arena/compare.py zig-out/bin/relay/relay \
     --variants baseline boost distant both --cases 24 256 512 1024 --repeat 2
 ```
 
@@ -196,11 +189,11 @@ whichever is later. QUIC counters refresh every 100 ms, so these are
 approximate averages. Late boosts and reconnects may extend into the
 second window. See [measured results](BENCHMARK.md).
 
-Run `make -C tests/network/arena test-reconnect` for a 16-second local
+Run `zig build test-relay-reconnect` for a 16-second local
 match. The proxy drops traffic in both directions for eight clients
 for six seconds. Each returning client must get a fresh acknowledged
 state. This complements the scripted loss, seat reuse and rifle tests
-in `make -C tests/network/arena test`.
+in `zig build test-arena`.
 
 On Linux, compare two prebuilt releases from the repository root with
 `python3 tests/network/arena/compare.py old/relay new/relay --repeat 2`.
@@ -230,16 +223,16 @@ also sets the recycling limit to N. Omit the option to start with the
 original 24 props and let players spawn more. High counts are for testing.
 
 ```sh
-make -C tests/network/arena test-network
+zig build test-relay-network
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --fixed-radius --no-prediction
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 256 512 1024 --motion-report
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --round-robin
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --raw-poses
 python3 tests/network/arena/play.py --mode bench --loopback --seconds 10 --props 48 256 512 --lz4-report
-make -C tests/network/arena benchmarks
-build/network/arena/stress --steps 360 48 256 512 1024 2048 3072
-build/network/arena/render_stress 48 256 512 1024
+zig build relay-bench
+zig-out/bin/relay/stress --steps 360 48 256 512 1024 2048 3072
+zig-out/bin/relay/render_stress 48 256 512 1024
 python3 tests/network/arena/play.py --mode profile --props 48 256 512 1024
 python3 tests/network/arena/play.py --mode bench --seconds 10 --props 48 256 512 1024
 python3 tests/network/arena/play.py --mode load --seconds 10 --props 48 256 512 1024
@@ -267,7 +260,7 @@ python3 tests/network/arena/play.py --mode load --seconds 10 --props 48 256 512 
   packet and keeps the raw bytes if compression expands them. Every block
   is decoded and checked. This option never changes actual traffic.
   Measure CPU and frame costs in a separate run without the observer.
-* Logs under `build/network/arena/` include percentiles, counts over 16.67 ms,
+* Logs under `zig-out/bin/relay/` include percentiles, counts over 16.67 ms,
   received snapshots and gaps. Each machine runs eight clients. Multiply
   the per-client payload by eight for traffic over the LAN. Use `--port`
   to run a separate match. Other traffic and GPU activity can affect timings.
@@ -324,7 +317,7 @@ the unused prediction work.
 ## Recheck both architectures
 
 ```sh
-make -C tests/network/arena test
+zig build test-arena
 python3 tests/network/arena/play.py --mode check --seconds 60
 python3 tests/network/arena/play.py --mode smoke --host neo --seconds 15 --capture
 ```

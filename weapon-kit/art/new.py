@@ -48,8 +48,8 @@ def main():
         output.write("\n")
     print(recipe)
     if copies:
-        print(f"After editing the Blender file, run make export ART={args.id}")
-    print(f"Preview with make run RECIPE={args.id}")
+        print(f"After editing the Blender file, run zig build export -- {args.id}")
+    print(f"Preview with zig build preview -- {args.id}")
 
 
 if __name__ == "__main__":

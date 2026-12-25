@@ -2,13 +2,13 @@
 
 [Watch the crossing](../examples/crossing/crossing.mp4) · [Compare five styles](../examples/crossing/studies.jpg) · [Original outpost capture](../examples/outpost/outpost.mp4) · [Wireframe](../examples/outpost/wire.png)
 
-From the RogueShooter root, run `make -C weapon-kit comic`. This Linux/Vulkan target uses the [Fieldwork engine SDK](../INSTALL.md), SDL3 and glslc. If the SDK hasn't been built, run `make -C ../Fieldwork fieldwork` first. The four GLBs are supplied. Blender is optional.
+From the RogueShooter root, run `zig build run-comic`. Zig builds the [Fieldwork dependency](../INSTALL.md), SDL3 and shader tools together. The four GLBs are supplied. Blender is optional.
 
 Start at the crossing in **Kiln**. Drag past the signal keeper and switch styles to compare the same pose. Press **V**, **B**, then **M** to see a heat band run along the shotgun during the upgrade. Press **F11** to inspect the triangles while the model turns.
 
 ## Meridian
 
-Run `make -C weapon-kit lever` to open the [single-shot pistol](../examples/meridian.jpg) on the turntable. Press **N** three times, pausing to try **Space** after each upgrade. The pistol folds into a lever-action carbine, then gains a scope and finally becomes a heavy sniper rifle. [Watch the recording](../examples/meridian.mp4).
+Run `zig build run-comic -- --lever` to open the [single-shot pistol](../examples/meridian.jpg) on the turntable. Press **N** three times, pausing to try **Space** after each upgrade. The pistol folds into a lever-action carbine, then gains a scope and finally becomes a heavy sniper rifle. [Watch the recording](../examples/meridian.mp4).
 
 **Z** on either scoped form opens a magnified view of the scene. Drag to pan, then press **Z** to lower the scope. The lens changes the camera field of view and adds a circular reticle in the post shader. Changing ranks exits the lens to show the morph. The [recipe guide](../README.md#meridian) lists the thresholds for individual upgrades.
 
@@ -68,7 +68,7 @@ NuSan's [Lava Temple](https://www.shadertoy.com/view/WtyXDt) inspired the thin c
 
 ## Renderer
 
-The app stages shaders in `build/outpost/shaders` next to the executable. The regular preview and other Fieldwork programs keep the stock shaders. The capture tool requests the processed scene through the public frame capture API.
+The app stages shaders in `zig-out/bin/outpost/shaders` next to the executable. The regular preview and other Fieldwork programs keep the stock shaders. The capture tool requests the processed scene through the public frame capture API.
 
 1. [scene.c](scene.c) submits the set and articulated character as world parts. It samples the active weapon recipe for either a view model or a world object on the turntable. The engine's part vertex shader applies the pose and shape keys before lighting.
 2. [pbr_map.frag](pbr_map.frag) uses the GLB base color, metallic and roughness factors, deformed normals, view direction and Fieldwork sun shadow map. It chooses discrete color bands and places narrow reflections on steel. The opaque RGBA16F target stores display colors and signed view depth. Negative depth marks shaded pixels.
@@ -81,10 +81,10 @@ The demo repurposes two vectors in its private lighting layout. Atmosphere tint 
 
 ## Rebuild and verify
 
-- `make -C weapon-kit comic-build` builds the demo without starting it. Restart it after changing shader code.
-- `make -C weapon-kit comic-test` exercises the mode and camera controls, outlines, sun, morphs and wireframe. It checks submitted parts, shadow casters and distinct GPU frame hashes. Inspect the PNGs in `weapon-kit/build/outpost` for art quality.
-- `make -C weapon-kit astral-reel` records the Forge merge and both 3D sets to `build/outpost/astral.mp4` with FFmpeg.
-- `make -C weapon-kit storybook-reel` records the Forge merge and both 3D sets to `build/outpost/storybook.mp4` with FFmpeg.
-- `make -C weapon-kit comic-reel` records a 465-frame sequence at 30 fps using FFmpeg and saves `build/outpost/crossing.mp4` under the kit. The recording uses scripted camera motion at two simulation ticks per frame.
-- `make -C weapon-kit lever-reel` captures the weapon at half speed and the scene at normal speed, then writes `build/outpost/meridian.mp4`.
-- `make -C weapon-kit comic-art` regenerates and overwrites the two scenery libraries from [the crossing](../art/create_crossing.py) and [the outpost](../art/create_outpost.py) in Blender. The [shotgun](../art/shotgun.blend) has its own [artist workflow](../ARTIST_GUIDE.md).
+- `zig build comic` builds the demo without starting it. Restart it after changing shader code.
+- `zig build test-comic` exercises the mode and camera controls, outlines, sun, morphs and wireframe. It checks submitted parts, shadow casters and distinct GPU frame hashes. Inspect the PNGs in `zig-out/bin/outpost` for art quality.
+- `zig build astral-reel` records the Forge merge and both 3D sets to `zig-out/bin/outpost/astral.mp4` with FFmpeg.
+- `zig build storybook-reel` records the Forge merge and both 3D sets to `zig-out/bin/outpost/storybook.mp4` with FFmpeg.
+- `zig build comic-reel` records a 465-frame sequence at 30 fps using FFmpeg and saves `zig-out/bin/outpost/crossing.mp4` under the kit. The recording uses scripted camera motion at two simulation ticks per frame.
+- `zig build lever-reel` captures the weapon at half speed and the scene at normal speed, then writes `zig-out/bin/outpost/meridian.mp4`.
+- `zig build comic-art` regenerates and overwrites the two scenery libraries from [the crossing](../art/create_crossing.py) and [the outpost](../art/create_outpost.py) in Blender. The [shotgun](../art/shotgun.blend) has its own [artist workflow](../ARTIST_GUIDE.md).

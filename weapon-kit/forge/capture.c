@@ -254,6 +254,8 @@ static void presented(fw_game_t *g, fw_frame_info_t info)
 }
 int main(int argc, char **argv)
 {
+   if (!SDL_CreateDirectory("forge"))
+      return 1;
    CaptureMode record = FIXTURES;
    if (argc > 1 && !strcmp(argv[1], "--record"))
       record = MERGE_REEL;

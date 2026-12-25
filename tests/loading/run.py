@@ -9,10 +9,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-GAMES = {
-    "second-shift": ROOT / "second-shift/build/parallel/startup-bench",
-    "foundry": ROOT.parent / "Fieldwork/build/release/startup-bench",
-}
+GAMES = ("second-shift", "foundry")
 FIELDS = ("device_ms", "join_ms", "display_ms", "init_ms", "submitted_ms", "complete_ms")
 # Rows balance position and the preceding condition across sets of four rounds.
 ORDER = ((0, 1, 3, 2), (1, 2, 0, 3), (2, 3, 1, 0), (3, 0, 2, 1))
@@ -34,6 +31,8 @@ def launch(binary, mode, *args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
+    parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
+    parser.add_argument("--stock-prefix", type=Path, default=ROOT / "zig-out/stock")
     parser.add_argument("--pairs", type=int, default=24)
     parser.add_argument("--compare-sdl", action="store_true", help="compare stock and single-pass binaries")
     args = parser.parse_args()
@@ -49,11 +48,12 @@ def main():
             os.environ[var] = str(folder)
         writer = csv.DictWriter(out, ("game", "pair", "mode", *FIELDS, "instances"), lineterminator="\n")
         writer.writeheader()
-        for game, binary in GAMES.items():
+        for game in GAMES:
             variants = ("stock", "single") if args.compare_sdl else ("",)
             cases = {}
             for variant in variants:
-                program = binary.with_name(f"{binary.name}-{variant}") if variant else binary
+                prefix = args.stock_prefix if variant == "stock" else args.prefix
+                program = prefix.resolve() / "bin" / game / ("startup-bench-" + (variant or "single"))
                 for mode in ("serial", "parallel"):
                     name = f"{variant}-{mode}" if variant else mode
                     cases[name] = (program, mode)

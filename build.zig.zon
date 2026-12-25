@@ -1,0 +1,8 @@
+.{
+    .name = .rogueshooter,
+    .fingerprint = 0xd5f5838054e506c9,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{ .fieldwork = .{ .path = "../Fieldwork" } },
+    .paths = .{ "build.zig", "build.zig.zon", "editor_catalog.c", "editor_catalog.h", "second-shift", "weapon-kit", "tests", "tools" },
+}

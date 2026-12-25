@@ -429,14 +429,14 @@ static bool start(fw_game_t *g)
    for (unsigned i = 0; i < SUBJECTS; i++)
    {
       char path[120];
-      snprintf(path, sizeof path, "../../burrlings/assets/%s.glb", names[i]);
+      snprintf(path, sizeof path, "assets/burrlings/%s.glb", names[i]);
       s->model[i] = fw_renderer_load_model(g->renderer, path);
       if (!s->model[i])
       {
          fprintf(stderr, "%s: %s\n", path, SDL_GetError());
          return false;
       }
-      snprintf(path, sizeof path, "../../burrlings/assets/gibs/%s.glb", names[i]);
+      snprintf(path, sizeof path, "assets/burrlings/gibs/%s.glb", names[i]);
       const fw_part_library_t *lib = fw_renderer_load_parts(g->renderer, path);
       if (!lib)
       {

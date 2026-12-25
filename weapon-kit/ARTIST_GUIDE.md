@@ -12,9 +12,9 @@ Start with [shotgun.blend](art/shotgun.blend), [the base recipe](recipes/shotgun
 
 Open [lever.blend](art/lever.blend) and [lever.json](recipes/lever.json). The tray holds the parts in their local orientations. Turn the `wrist` key up on the handle to inspect the grip as it folds. The receiver uses `reinforced`, the stock uses `comb` and the scope uses `objective`. Keep the `scope_mount` Empty parented to `body`. The `lever` object pivots at its front pin and the separate `loop` inherits that rotation.
 
-Save edits in Blender, then run `make export ART=lever`, `make test` and `make lever`. Press **N** to advance, **Space** to cycle the current action and **V** to inspect the held view. [Compare the four forms](examples/meridian.jpg) or [watch their transitions](examples/meridian.mp4).
+Save edits in Blender, then run `zig build export -- run-comic -- --lever`, `zig build test-weapon-kit` and `zig build run-comic -- --lever`. Press **N** to advance, **Space** to cycle the current action and **V** to inspect the held view. [Compare the four forms](examples/meridian.jpg) or [watch their transitions](examples/meridian.mp4).
 
-To make a separate variant, run `python3 art/new.py variant sundown --base lever` and edit the generated recipe. Preview it with `make run RECIPE=sundown`. The comic demo has dedicated slots for the original Meridian and shotgun. The source generator `art/create_lever.py` rebuilds both the original Blender file and GLB from scratch and overwrites manual edits.
+To make a separate variant, run `python3 art/new.py variant sundown --base lever` and edit the generated recipe. Preview it with `zig build preview -- sundown`. The comic demo has dedicated slots for the original Meridian and shotgun. The source generator `art/create_lever.py` rebuilds both the original Blender file and GLB from scratch and overwrites manual edits.
 
 ## Choose the smallest change
 
@@ -53,8 +53,8 @@ Open `recipes/night_patrol.json` and replace its contents with the following exa
 ```
 
 ```sh
-make test
-make run RECIPE=night_patrol
+zig build test-weapon-kit
+zig build preview -- night_patrol
 ```
 
 The replacement objects already exist in the shotgun library. No Blender export is needed for this change. Press **S** for quarter speed, **M** to maximize, **0** to reverse, **V** to see the held view and **B** to check the same pose as boxes. The left and right arrows orbit the model. **Space** plays its action.
@@ -75,9 +75,9 @@ This creates `art/kestrel.blend`, `assets/kestrel.glb` and `recipes/kestrel.json
 4. Save the Blender file, then export and test.
 
 ```sh
-make export ART=kestrel
-make test
-make run RECIPE=kestrel
+zig build export -- kestrel
+zig build test-weapon-kit
+zig build preview -- kestrel
 ```
 
 The export reads the saved file from disk, writes `assets/kestrel.glb` and checks bindings across the catalog. The preview loads libraries at launch. Restart after re-export. For a completely different family, replace the inputs, stats, forms and parts in the copied JSON. Remove references to unused objects and motions. Keep a final unconditional form.
@@ -109,7 +109,7 @@ The form resolver chooses the first eligible rule. A single upgrade can cross se
 
 ## Export and review
 
-The supplied [export script](art/export.py) uses Blender 4.0's glTF exporter with binary GLB, Y Up, materials, UVs, normals, shape keys and shape normals. It disables animations, skinning, sparse deltas and modifier application. All mesh nodes are exported, including hidden objects. Keep construction geometry outside the export file. `art/create_shotgun.py` is a one-time generator for the original source art. Running it again replaces that source, so use `make export` for everyday work.
+The supplied [export script](art/export.py) uses Blender 4.0's glTF exporter with binary GLB, Y Up, materials, UVs, normals, shape keys and shape normals. It disables animations, skinning, sparse deltas and modifier application. All mesh nodes are exported, including hidden objects. Keep construction geometry outside the export file. `art/create_shotgun.py` is a one-time generator for the original source art. Running it again replaces that source, so use `zig build export` for everyday work.
 
 On this Linux installation the Blender glTF add-on needed NumPy. The local copy is in `build/blender-py`. On another machine with the same missing dependency and Blender using Python 3.12, run `python3.12 -m pip install --only-binary=:all: --target build/blender-py numpy==1.26.4`. Standard Blender distributions that include NumPy need no extra step.
 

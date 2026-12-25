@@ -24,8 +24,8 @@ Four small, single-eyed ambush creatures from the Second Shift canteen. They sta
 * For a ready-to-play animation, use `assets/explosions/<name>.glb`. The Explosion clip starts at the handoff with the creature facing +Z at the origin. Import at 30 fps to see frames 0–60. This file contains animated rigid nodes and instances of the effects meshes.
 * For runtime use in Fieldwork, load `assets/gibs/<name>.glb` as a part library. The nine pieces have local pivots. The other four mesh names are Blood, Spark, Spurt and Stain. Their source nodes are scaled down in the library so the unit meshes stay out of the way.
 * The husk splits along the rig's X = 0 plane. Keep the two halves aligned at the handoff. `seal_husk` in `fracture.py` triangulates the cut through all layers together. Capping each shell layer separately creates overlapping faces that flicker when a piece turns. The interior now has a recessed eye socket and low ridges. The original perimeter stays on the seam. `gib_shapes.py` checks the entire cut for overlap in projection.
-* `tissue.py` bakes a 384 × 768 texture with a palette strip, a wrap around the back of the eye and a cross-section through the shell. Edit `DYES` to change the colour of a breed or `relief` to change the socket depth. The wet highlights come from `debris.frag` in Fieldwork. Run `make tissue` here to rebuild the fragments and portable explosions from the Blender rig. After rebuilding the game, run `./check --tissue` in the build directory to capture each breed under the game shader.
-* In the playable Second Shift build, breakup begins on the lethal hit. `../station.c` calls `gibs_spawn_at` with imported rest pivots and hands the result to `fragments_release`. The Fieldwork scene in `../fragments.c` handles the nine solids, including gravity, friction and rebounds. The spray sweeps against the same scenery, so it can splatter on walls or fall off a table. Run `make -C second-shift physics-check` from the RogueShooter root for a headless test.
+* `tissue.py` bakes a 384 × 768 texture with a palette strip, a wrap around the back of the eye and a cross-section through the shell. Edit `DYES` to change the colour of a breed or `relief` to change the socket depth. The wet highlights come from `debris.frag` in Fieldwork. Run `zig build burrlings-tissue` here to rebuild the fragments and portable explosions from the Blender rig. After rebuilding the game, run `./check --tissue` in the build directory to capture each breed under the game shader.
+* In the playable Second Shift build, breakup begins on the lethal hit. `../station.c` calls `gibs_spawn_at` with imported rest pivots and hands the result to `fragments_release`. The Fieldwork scene in `../fragments.c` handles the nine solids, including gravity, friction and rebounds. The spray sweeps against the same scenery, so it can splatter on walls or fall off a table. Run `zig build test-physics` from the RogueShooter root for a headless test.
 * For the standalone viewer and portable animation bake, use `gibs_spawn` once per release with a zero-based variant index in the table order, foot position, yaw, floor Y, extra velocity in metres per second and seed. Call `gibs_step` twice per 60 Hz game tick. Iterate the slots and draw visible poses returned by `gibs_pose` using the current mesh index. Group by mesh after simulation because droplets switch to stain geometry. See `study.c` for loading, timing, light and batch submission. This preview uses a flat floor and does not collide with walls, other pieces or actors. It has no damage or AI logic.
 * Paint values are in `fracture.py` under COLORS. The viewer uses `debris.frag` and `pigment.glsl`. Rebuild the assets after editing the palettes. The asset ZIP includes the model sources and viewer module. The native viewer also needs the rest of the RogueShooter workspace and Fieldwork SDK.
 
@@ -42,7 +42,7 @@ The [movie](burrlings.mp4) uses in-engine captures. Labels and synthesized sound
 
 ## Inspect in Fieldwork
 
-From the RogueShooter workspace, run `make -C second-shift/burrlings run`. This uses the existing Second Shift build and adjacent Fieldwork debug SDK, with separate viewer shaders. Use the supplied GLBs for playback without Blender.
+From the RogueShooter workspace, run `zig build run-burrlings`. This builds the shared Second Shift sources and the sibling Fieldwork dependency, with separate viewer shaders. Use the supplied GLBs for playback without Blender.
 
 | Keys | What they do |
 | --- | --- |
@@ -68,18 +68,18 @@ Open `burrlings.blend` in Blender 4.0. Select a rig in the Outliner and choose a
 
 ## Rebuild from the workspace
 
-* `make -C second-shift/burrlings export` exports the saved Blender scene without changing it and regenerates the breakup meshes from frame 4 of Burst. Keep the mesh names, joint hierarchy and clip names, and use the same action library across all variants. The exporter recenters each rig for the GLB.
-* `make -C second-shift/burrlings effects` captures the death and burst reel from the viewer and creates the four-colour preview.
-* `make -C second-shift/burrlings bake` tests the C simulation and writes the four portable explosion GLBs.
-* `make -C second-shift/burrlings verify` runs the bake and checks skin weights, action samples, loop seams and the collapse-to-recovery handoff. When the gib meshes change, `gib_shapes.py` also checks that both cut surfaces exist and contain no inverted or overlapping triangles. The verifier extracts six contact paths from the GLBs for the soft foot shadows.
-* `make -C second-shift/burrlings art` regenerates **both the Blender file and GLBs**, replacing manual edits. Save edits separately. The generator uses `anatomy.py`, `movement.py` and the workspace’s mesh helpers.
-* `make -C second-shift/burrlings movie` uses a graphics window, FFmpeg and the Ubuntu fonts to rebuild the reel and contact sheet.
+* `zig build burrlings-export` exports the saved Blender scene without changing it and regenerates the breakup meshes from frame 4 of Burst. Keep the mesh names, joint hierarchy and clip names, and use the same action library across all variants. The exporter recenters each rig for the GLB.
+* `zig build burrlings-effects` captures the death and burst reel from the viewer and creates the four-colour preview.
+* `zig build burrlings-bake` tests the C simulation and writes the four portable explosion GLBs.
+* `zig build burrlings-verify` runs the bake and checks skin weights, action samples, loop seams and the collapse-to-recovery handoff. When the gib meshes change, `gib_shapes.py` also checks that both cut surfaces exist and contain no inverted or overlapping triangles. The verifier extracts six contact paths from the GLBs for the soft foot shadows.
+* `zig build burrlings-art` regenerates **both the Blender file and GLBs**, replacing manual edits. Save edits separately. The generator uses `anatomy.py`, `movement.py` and the workspace’s mesh helpers.
+* `zig build burrlings-movie` uses a graphics window, FFmpeg and the Ubuntu fonts to rebuild the reel and contact sheet.
 
 ## Compound colliders
 
 The four shipped gib GLBs include eight capsule helpers each. At frame 4 of Burst, `fracture.py` follows the hip, knee and toe for each foreleg. It fits the crown stem and fork to each variant’s posed tips. Each pair tumbles as one rigid piece. This leaves nine bodies in all, with thirteen collision shapes. The helpers live in the exported GLBs. The game reads them during asset loading.
 
-An authored collection replaces the generated pair for that part. Run `make -C second-shift compound` from the RogueShooter root. The generated `build/compound/compound.blend` is a copy. Edit the capsule and hull in `Colliders.Briar.ForeL` or the two boxes in `Colliders.Briar.ForeR`. Each collection defines one body. The local origin is the centre of the foreleg at Burst frame 4. Rotation, scale and position use Blender axes in metres. Keep helpers unparented and apply modifiers. Add more collections as `Colliders.Breed.Part`. Give each helper a unique suffix.
+An authored collection replaces the generated pair for that part. Run `zig build compound` from the RogueShooter root. The generated `zig-out/bin/second-shift/compound/compound.blend` is a copy. Edit the capsule and hull in `Colliders.Briar.ForeL` or the two boxes in `Colliders.Briar.ForeR`. Each collection defines one body. The local origin is the centre of the foreleg at Burst frame 4. Rotation, scale and position use Blender axes in metres. Keep helpers unparented and apply modifiers. Add more collections as `Colliders.Breed.Part`. Give each helper a unique suffix.
 
 - `COL_BOX_name` uses local bounds.
 - `COL_SPHERE_name` requires equal diameters and uniform scale.
@@ -91,7 +91,7 @@ The exporter copies these meshes under the temporary recentered part. Only the c
 To try an edit without overwriting the source GLBs, save the companion and run the following from `second-shift/`. Running the compound target again recreates the example, so save your own copy separately.
 
 ```sh
-blender -b build/compound/compound.blend --python-exit-code 1 -P "$PWD/burrlings/export.py" -- "$PWD/build/compound/assets/burrlings"
-(cd build/compound && ./check --collider-sheet)
-python3 art/collider_reel.py build/compound build/compound --sheets-only
+blender -b zig-out/bin/second-shift/compound/compound.blend --python-exit-code 1 -P "$PWD/burrlings/export.py" -- "$PWD/zig-out/bin/second-shift/compound/assets/burrlings"
+(cd zig-out/bin/second-shift/compound && ./check --collider-sheet)
+python3 art/collider_reel.py zig-out/bin/second-shift/compound zig-out/bin/second-shift/compound --sheets-only
 ```

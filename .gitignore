@@ -8,3 +8,7 @@ __pycache__/
 examples/
 /art/
 *.png
+
+/.zig-cache/
+/zig-out/
+/zig-pkg/

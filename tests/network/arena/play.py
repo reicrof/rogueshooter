@@ -15,31 +15,29 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-OUT = ROOT / "build/network/arena"
+OUT = Path(os.environ.get("RELAY_BIN", ROOT / "zig-out/bin/relay"))
 
 
 def stage(ssh, profile=False):
-    extra = ["benchmarks"] if profile else []
-    if "ENGINE" in os.environ:
-        engine = Path(os.environ["ENGINE"]).resolve()
-    else:
-        engine = Path(sp.check_output(["make", "-s", "engine-path"], cwd=HERE, text=True).strip())
-    sp.run(["make", "-j3", f"ENGINE={engine}", f"OUT={OUT}", "all", "test", *extra], cwd=HERE, check=True)
+    extra = ["relay-bench"] if profile else []
+    engine = ROOT.parent / "Fieldwork"
+    if "RELAY_BIN" not in os.environ:
+        sp.run(["zig", "build", "-j3", "-Doptimize=ReleaseFast", "relay", "test-arena", *extra], cwd=ROOT, check=True)
     if not ssh:
         return None
     files = io.BytesIO()
     with tarfile.open(fileobj=files, mode="w:gz") as archive:
-        for file in ("world.h", "props.h", "props.cpp", "precision.h", "session.h", "motion.h", "motion_report.h", "render.h", "media.h",
-                     "bridge.h", "bridge.c", "lz4_report.h", "lz4_report.c",
-                     "main.cpp", "precision.cpp", "unit.cpp", "server_tests.cpp", "stress.cpp", "render_stress.cpp", "Makefile"):
-            archive.add(HERE / file, arcname=file)
-        for file in ("Makefile", "network.mk"):
+        for file in ("build.zig", "build.zig.zon"):
+            archive.add(ROOT / file, arcname="RogueShooter/" + file)
             archive.add(engine / file, arcname="Fieldwork/" + file)
-        for folder in ("src/fieldwork", "vendor/qu3e", "vendor/recastnavigation", "vendor/cgltf",
-                       "vendor/dhop", "vendor/picoquic", "vendor/picotls"):
+        for path in HERE.iterdir():
+            if path.suffix in (".zig", ".c", ".cpp", ".h"):
+                archive.add(path, arcname="RogueShooter/tests/network/arena/" + path.name)
+        for folder in ("src", "tests", "vendor", "tools", "shaders"):
             for path in (engine / folder).rglob("*"):
-                if path.suffix in (".h", ".hpp", ".inc", ".inl", ".c", ".cpp") and path.is_file():
-                    archive.add(path, arcname="Fieldwork/" + str(path.relative_to(engine)))
+                if path.is_file() and path.suffix in (".zig", ".h", ".hpp", ".inc", ".inl", ".c", ".cpp",
+                                                       ".patch", ".txt", ".dds", ".tmpl", ".glsl", ".def", ""):
+                    archive.add(path, arcname="Fieldwork/" + path.relative_to(engine).as_posix())
     # Extract into a fresh private folder. No remote checkout is required.
     build = f"""set -eu
 export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
@@ -47,7 +45,8 @@ work=$(mktemp -d /tmp/relay149.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 tar -xzf -
-make -j4 ENGINE=Fieldwork OUT=out all test {" ".join(extra)} >&2
+(cd RogueShooter && zig build -j4 -Doptimize=ReleaseFast -Drelay-only=true relay test-arena {" ".join(extra)}) >&2
+ln -s RogueShooter/zig-out/bin/relay out
 trap - EXIT
 echo "$work"
 """

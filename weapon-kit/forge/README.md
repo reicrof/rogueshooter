@@ -2,7 +2,7 @@
 
 [Watch the 12-second merge](../examples/forge/merge.mp4) · [Edit the recipe](../recipes/forge.json) · [Open the Blender library](../art/forge.blend)
 
-Run `make -C weapon-kit forge` from the RogueShooter root on a Linux desktop with the [Fieldwork SDK](../README.md#try-it). The initial view is the halfway point between a pump shotgun and a sniper rifle.
+Run `zig build run-forge` from the RogueShooter root on a Linux desktop with the [Fieldwork SDK](../README.md#try-it). The initial view is the halfway point between a pump shotgun and a sniper rifle.
 
 ![The live chart and its 50 percent slug rifle](../examples/forge/chart.png)
 
@@ -16,7 +16,7 @@ To check a silhouette, set **Pistol** as A and **Revolver** as B. The slide rece
 
 ### Astral
 
-Press **X** or run `make -C weapon-kit astral` from the RogueShooter root. **H** hides the interface. Press **A**, then **Enter** to watch the pump grow into the sniper. The warm marks on the receiver follow capacity. Rotate the light with **Q** and **E** to see the steel pick up cooler reflections. Use **9** for Storybook and **2** for Comic while the merge continues.
+Press **X** or run `zig build run-forge -- --astral` from the RogueShooter root. **H** hides the interface. Press **A**, then **Enter** to watch the pump grow into the sniper. The warm marks on the receiver follow capacity. Rotate the light with **Q** and **E** to see the steel pick up cooler reflections. Use **9** for Storybook and **2** for Comic while the merge continues.
 
 [View the chart](../examples/astral/chart.png) · [See both environments](../comic/README.md#astral) · [Watch the recording](../examples/astral/astral.mp4)
 
@@ -24,7 +24,7 @@ Press **X** or run `make -C weapon-kit astral` from the RogueShooter root. **H**
 
 ### Storybook
 
-Press **9** or launch directly with `make -C weapon-kit storybook`. **H** hides the interface. Press **A**, then **Enter** for the complete merge. **2** brings back Comic at the same point in the animation. The shader uses the existing materials and UVs, including the changing shape of the wood and barrel. [View the chart](../examples/storybook/chart.png) · [See the whole scene](../comic/README.md#storybook) · [Watch the merge](../examples/storybook/storybook.mp4)
+Press **9** or launch directly with `zig build run-forge -- --storybook`. **H** hides the interface. Press **A**, then **Enter** for the complete merge. **2** brings back Comic at the same point in the animation. The shader uses the existing materials and UVs, including the changing shape of the wood and barrel. [View the chart](../examples/storybook/chart.png) · [See the whole scene](../comic/README.md#storybook) · [Watch the merge](../examples/storybook/storybook.mp4)
 
 ![Watercolor and pencil on the Forge turntable](../examples/storybook/forge.png)
 
@@ -71,8 +71,8 @@ Use at least two distinct recipe input names, with six factors in [0, 1] per inp
 
 The live form label and action follow ordered rank thresholds. Geometry in this recipe depends on continuous channels throughout. Magazine counts and action duration round to whole units. An action already in progress retains its sampled form and cooldown. Fire rate is displayed in uses per second at the engine tick rate. Combat, ammunition consumption and balance are left to the host game.
 
-To edit the model, save changes to [forge.blend](../art/forge.blend), run `make -C weapon-kit export ART=forge`, then restart the editor. [create_forge.py](../art/create_forge.py) is a source generator that reads the saved Meridian parts and adds the other mechanisms. Running it overwrites the Forge Blender file and GLB.
+To edit the model, save changes to [forge.blend](../art/forge.blend), run `zig build export -- run-forge`, then restart the editor. [create_forge.py](../art/create_forge.py) is a source generator that reads the saved Meridian parts and adds the other mechanisms. Running it overwrites the Forge Blender file and GLB.
 
 ## Verification
 
-Run `make -C weapon-kit test forge-test` to check the recipe and exercise the native controls using scripted pointer and key events. The latter uses Vulkan and writes 26 frames to `weapon-kit/build/outpost/forge`. Run `make -C weapon-kit forge-reel` to record an MP4 with the chart and live model. The capture harness requests a frame with UI from the Fieldwork SDK.
+Run `zig build test-weapon-kit test-forge` to check the recipe and exercise the native controls using scripted pointer and key events. The latter uses Vulkan and writes 26 frames to `zig-out/bin/outpost/forge`. Run `zig build forge-reel` to record an MP4 with the chart and live model. The capture harness requests a frame with UI from the Fieldwork SDK.

@@ -1,5 +1,6 @@
 """Contact sheet and sound edit from Fieldwork captures. Requires FFmpeg."""
 from array import array
+import os
 from pathlib import Path
 from math import exp,sin,tau,tanh
 from random import Random
@@ -7,7 +8,7 @@ from subprocess import run
 from wave import open as wave_open
 
 here=Path(__file__).resolve().parent
-work=here.parent/'build/burr'
+work = Path(os.environ.get("STUDY_OUTPUT", here.parents[1] / "zig-out/bin" / ("underfoot" if here.name == "underfoot" else "second-shift")))
 reel=work/'eye-reel'
 names=['Briar','Ripsaw','Hoarfrost','Nightbloom']
 colors=['ffcf70','ff9561','80f5ff','ff91b5']

@@ -44,7 +44,7 @@ Press **Esc**, browse with **← / →** and press **R** to start fresh. **Esc**
 
 In each new district, fit the amber core in the first room. Defeat the Inspectors to open the numbered shutters and follow the route to the teal extraction ring. Watch for nine minions, including Ragwings and all four Burrling breeds. The mint **Service** sign marks a side room with a Night Call phone and a suit repair machine.
 
-Launch a particular map from the unpacked folder with `./second-shift --map night-mail` or from the project root with `make -C second-shift run ARGS="--map night-mail"`.
+Launch a particular map from the unpacked folder with `./second-shift --map night-mail` or from the project root with `zig build run -- --map night-mail`.
 
 ### Weapons and hands
 
@@ -54,7 +54,7 @@ The right glove follows the sampled grip. The support hand follows the moving fo
 
 `handling.c` advances the walk, aim lag, kick and landing springs on the fixed gameplay clock. `hands.c` samples them between ticks, positions the weapon, poses the fingers and solves each elbow from its wrist and shoulder. The same release pose supplies the grenade’s world position and orientation. First-person movement leaves the camera and crosshair stable.
 
-To change the gloves independently, edit `art/gloves.py` and run `make -C second-shift gloves` from the project root, then rebuild. The generator works in millimetres and exports metres to `assets/gloves.glb`. Preserve the wrist origins and these part names when replacing the meshes.
+To change the gloves independently, edit `art/gloves.py` and run `zig build gloves` from the project root, then rebuild. The generator works in millimetres and exports metres to `assets/gloves.glb`. Preserve the wrist origins and these part names when replacing the meshes.
 
 | Part | Animation contract |
 | --- | --- |
@@ -63,7 +63,7 @@ To change the gloves independently, edit `art/gloves.py` and run `make -C second
 | Sleeve, Upper | Rigid forearm and upper arm, anchored at the wrist and elbow |
 | Load, Carrier, Flash | Shell, revolver carrier and muzzle flash |
 
-The weapon meshes live in `../weapon-kit/assets`. Their sockets and upgrade shapes come from the JSON recipes. Run `make -C second-shift showcase` to record the gameplay sequence at 60 fps. It includes the first platform, the F1 range, reloading, a jump, a melee swing and a throw.
+The weapon meshes live in `../weapon-kit/assets`. Their sockets and upgrade shapes come from the JSON recipes. Run `zig build showcase` to record the gameplay sequence at 60 fps. It includes the first platform, the F1 range, reloading, a jump, a melee swing and a throw.
 
 ### F1 test shed
 
@@ -90,7 +90,7 @@ Press **G** in any F1 test area to free the pointer and tune the print. Drag a s
 | Intensity | 0–200% | 100% | Zero removes the print grain while preserving the material texture. |
 | Depth falloff | 3–63 m | 38 m | Sets where surface grain reaches its minimum contrast. The fade begins at 2 m. The sky is independent of depth. |
 
-Run `make -C second-shift shed` to rebuild just the test map. The keyboard regression runs as `./check --shed` from the build folder. The target `make -C second-shift showcase` records a short HUD-free gameplay clip.
+Run `zig build shed` to rebuild just the test map. The keyboard regression runs as `./check --shed` from the build folder. The target `zig build showcase` records a short HUD-free gameplay clip.
 
 ### Original station route
 
@@ -102,13 +102,13 @@ Run `make -C second-shift shed` to rebuild just the test map. The keyboard regre
 
 The station has 39 loose objects. Try shooting the crate supporting the toolbox on the left, or push the striped drum to your right. The F1 shed has five more objects alongside the target lanes. A shove, melee hit, gunshot or nearby blast can tip the drums and send the cable reels rolling. Loose freight blocks shots without granting hits, kills or tickets. F1 restores placement and momentum. A fresh run resets the stacks.
 
-To place more, add a Blender empty at the support point with a `freight` string of `Crate`, `Drum`, `Reel` or `Toolbox`. The station exporter has a `freight()` helper for this. The local collision dimensions and response are in `freight.c`. The prop library in `art/freight.py` uses metre units and centre pivots. Rebuild with `make station shed freight` in this directory. Run `make freight-preview` to capture the interaction test with the game's sound cues mixed on the simulation timeline.
+To place more, add a Blender empty at the support point with a `freight` string of `Crate`, `Drum`, `Reel` or `Toolbox`. The station exporter has a `freight()` helper for this. The local collision dimensions and response are in `freight.c`. The prop library in `art/freight.py` uses metre units and centre pivots. Rebuild with `zig build station shed freight` in this directory. Run `zig build freight-preview` to capture the interaction test with the game's sound cues mixed on the simulation timeline.
 
 ### Sound
 
 The game picks a report from the active weapon form and cycles through three takes. Reloads follow the same feed and hand positions as the visible weapon. The latch, extraction, seating and closing cues trigger individually, so pausing or switching weapon interrupts the sequence. The shed plates ring, creature hits sound wet, and shots into empty sky have no impact sound.
 
-Run `make -C second-shift sounds` to regenerate the 48 original mono 48 kHz WAVs with Python's standard library and write a short listening reel to `examples/yard-sounds.wav`. The game loads the baked files without running Python.
+Run `zig build sounds` to regenerate the 48 original mono 48 kHz WAVs with Python's standard library and write a short listening reel to `examples/yard-sounds.wav`. The game loads the baked files without running Python.
 
 ### Ragwings
 
@@ -136,40 +136,27 @@ Restarting begins a fresh run and clears the phone and tickets.
 
 RogueShooter owns the game, its maps, sound effects, menu shaders and the [weapon kit](../weapon-kit/). The [relay](relay/) directory contains the controller, level rules, encounters, camera, HUD and stock carbine. It started from the Relay sample and evolves here independently. Changes to Foundry's rooms have no effect on this build.
 
-Build from the RogueShooter root on Linux with Make, Python 3, a C compiler, a C++ linker, SDL3, Vulkan and `glslc`. The default layout looks for the Fieldwork engine SDK in `../Fieldwork/build/debug`. Build or update it with the first command.
+Keep a sibling Fieldwork checkout at `../Fieldwork`. Run these commands from the RogueShooter root with Zig 0.16.0 and Python 3. The first build fetches the pinned dependencies. Zig builds Fieldwork, SDL3, the shader compiler, and Second Shift together. Linux and Windows use Vulkan. macOS uses Metal.
 
 ```sh
-make -C ../Fieldwork -j6 fieldwork
-make -C second-shift -j6
-make -C second-shift check
-make -C second-shift run
+zig build -j6
+zig build -j6 test-menu test-physics
+zig build -j6 test
+zig build run
+zig build -Doptimize=ReleaseFast package
 ```
 
-### Using a standalone SDK
-
-On the engine machine, run `make -j6 package-sdk MODE=release` from the Fieldwork root. Copy `build/release/fieldwork-sdk.tar.gz` to a Linux machine with the same architecture. From the RogueShooter root, extract it into an empty directory and set `SDK` to that directory.
-
-```sh
-export SDK="$PWD/build/fieldwork-sdk"
-mkdir -p "$SDK"
-tar -xzf /path/to/fieldwork-sdk.tar.gz -C "$SDK"
-make -C second-shift -j6 OUT=build/release
-make -C second-shift OUT=build/release check
-make -C second-shift OUT=build/release package
-```
-
-[The shared Make settings](../fieldwork.mk) use `pkg-config sdl3` and `glslc` on the PATH, with support for the sibling checkout's local tools. Set `SDL_CFLAGS`, `SDL_LIBS` and `GLSLC` for a separate toolchain. Use a fresh `OUT` when switching SDKs. The game, its checks, the weapon kit and the optional creature studies use only public engine headers and SDK resources. All playable maps are supplied as GLBs.
+The game and its private runtime files live in `zig-out/bin/second-shift/`. Use `-p` to keep release or cross-target outputs separate. The package step writes `Second-Shift.tar.gz` or `Second-Shift.zip` under that prefix. The check programs use worker physics. The full test includes the entity catalog, menu, physics and routes.
 
 ### Regenerate the districts
 
 The three district GLBs ship with the game. They are fixed, curated rolls of the Roguelike floor generator. Playing or compiling the game requires no planner or Blender installation.
 
-To rebuild them, use Blender and the sibling `Roguelike` checkout with the v2 floor planner and Karst kit (tested at `b760213`). From the RogueShooter root, run
+To rebuild them, use Blender and the sibling `Roguelike` checkout with the v2 floor planner and Karst kit (tested at `b760213`). Build the planner there first. From the RogueShooter root, run
 
 ```sh
-make -C ../Roguelike
-make -C second-shift districts
-make -C second-shift check-districts
+zig build districts
+zig build test-districts
 ```
 
 Set `ROGUELIKE` and `PLANNER` on the districts command to override the project and executable paths. The separate `art` target rebuilds the original assets.
@@ -177,24 +164,24 @@ Set `ROGUELIKE` and `PLANNER` on the districts command to override the project a
 - `art/districts.json` specifies five main rooms, one service branch, interior stamps, cover and enemy weights. `art/districts.py` passes the profile and seeds 4, 79 and 11 to the planner, then builds geometry, collision and encounters in Blender. The `CUTS` entries pair each seed with its room names and elevations.
 - Saltworks uses the Karst kit's socket checks for the twelve modules in its two dam rooms. These rooms need opposite north and south exits and custom upper and lower spawn positions. Check the connectors, landmarks and spawn points again when changing seeds.
 - The GLB marker `District` stores the map name and seed. `Roost 0` through `Roost 8` store each minion's room and breed. `Night Call` and `Repair` position services. Night Mail also places the moving train with `High line`.
-- `check-districts` drives the player through combat, the core choice, the service detour and extraction in each district. `postcards` captures stills and `district-tour` records a silent camera tour to `examples/districts.mp4` with FFmpeg, drawtext and Ubuntu fonts.
+- `test-districts` drives the player through combat, the core choice, the service detour and extraction in each district. `postcards` captures stills and `district-tour` records a silent camera tour to `examples/districts.mp4` with FFmpeg, drawtext and Ubuntu fonts.
 
 ### Edit and verify
 
-`make check`, `make check-routes`, `make check-districts` and individual checks such as `./check --menu` use Fieldwork's `fw_game_config_t.offscreen` option. Scripted input exercises capture and release without taking desktop focus or moving your pointer. These checks need a matching Fieldwork SDK, SDL3's offscreen driver and Vulkan. The game, explicit previews and recording commands still open their usual windows.
+`zig build test`, `zig build test-routes`, `zig build test-districts` and individual checks such as `./check --menu` use Fieldwork's `fw_game_config_t.offscreen` option. Scripted input exercises capture and release without taking desktop focus or moving your pointer. Zig builds Fieldwork and SDL3 together. Rendering checks need Vulkan on Linux and Windows or Metal on macOS.
 
 - `grain_defaults` in `shift.c` sets the starting values in hundredths of a pixel, percent and metres. The material shaders use the mesh UVs so the grain follows the paint. `shaders/paper.glsl` blends two fixed scales based on the area covered by a pixel. The sky uses view direction. Palette-only meshes and parts without UVs stay clean. Give new props a continuous UV patch per face to pick up the effect. Run `./check --grain` from the build directory to verify all three controls against the rendered frames.
-- `shaders/grain.frag` handles the final ink, glow, vignette and muzzle flash. By then alpha holds outline and emission data. Apply depth-dependent texture before that resolve. To check motion, run `make -C second-shift district-tour`, open `examples/districts.mp4` and watch the ramp and the red shutter during the second Saltworks shot.
-- `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `make -C second-shift art` to regenerate the environment, actors, gloves and the sidearm, revolver, melee and throwable libraries. Save hand edits separately.
+- `shaders/grain.frag` handles the final ink, glow, vignette and muzzle flash. By then alpha holds outline and emission data. Apply depth-dependent texture before that resolve. To check motion, run `zig build district-tour`, open `examples/districts.mp4` and watch the ramp and the red shutter during the second Saltworks shot.
+- `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `zig build art` to regenerate the environment, actors, gloves and the sidearm, revolver, melee and throwable libraries. Save hand edits separately.
 - `assets/maps/second-shift.glb` contains the static level. The hidden box helpers are both collision and navigation inputs. The `relay_room` and `relay_kind` properties on empty nodes define encounters. `assets/shift-actors.glb` contains the moving train and the Inspector's coat and boots.
 - `shift.c` connects those assets and the Forge model to the local [game controller](relay/play.c). `shaders/` contains the sky, painted materials, safety stripes and print finish. The build shares the weapon kit's noise, outline resolve and antialiasing code.
-- `art/ragwing.py` builds the nine live parts, their deformation targets, collider helpers and the spray. Run `make -C second-shift ragwing` to rebuild `assets/ragwing.glb` in Blender. The lip and cheek curves define the bite. Each tooth and the exposed interior follow the same jaw movement. `ragwing.c` handles flight, banking and the handoff to physics. The same build target runs `art/ragwing_sound.py` to regenerate the impact sound. Run `make -C second-shift flight` to capture the close-up, burst, dive and group in Fieldwork at 60 fps. The video mixes the in-game sounds at the two verified hit frames to keep them in sync during GPU readback.
+- `art/ragwing.py` builds the nine live parts, their deformation targets, collider helpers and the spray. Run `zig build ragwing` to rebuild `assets/ragwing.glb` in Blender. The lip and cheek curves define the bite. Each tooth and the exposed interior follow the same jaw movement. `ragwing.c` handles flight, banking and the handoff to physics. The same build target runs `art/ragwing_sound.py` to regenerate the impact sound. Run `zig build flight` to capture the close-up, burst, dive and group in Fieldwork at 60 fps. The video mixes the in-game sounds at the two verified hit frames to keep them in sync during GPU readback.
 - `muscle` in `art/ragwing.py` paints the heart and cut surfaces. It uses the atlas and vessel functions in `burrlings/tissue.py`. Keep the shell and glowing markings in the palette strip and the separate spray palette intact. Run `./check --tissue` from the build directory to inspect the jaw, heart and abdomen together in `tissue-4.png`.
 - `station.c` loads the district markers and manages minions and debris. The original station uses the `platform` array for positions and facing angles. Keep the two extra trim boxes in `prepare` aligned with the enamel table and turbine wall panel if you edit the station.
 - `fragments.c` runs the nine solid bodies at 480 Hz in Fieldwork’s cosmetic scene. Four short steps per 120 Hz spray update keep the thin, fast capsules from dipping through the floor. The eye uses a sphere. Each crown and foreleg uses two capsule helpers from the GLB. Jaws and shell halves use fitted boxes. They collide with scenery immediately and with one another after 0.1 seconds. Spray uses segment queries. The debris cannot move actors, hit moving doors, trigger sensors or block gunfire.
 - Each map candidate owns its own debris scene and up to nine simultaneous bursts. The gameplay record stores the hit and release decision. Host memory holds the pieces, spray and burst IDs. Restart or a restore discards the transient effects. Only the nine named solids are submitted to physics. A full scene still allows the hit, reward and spray.
-- Run `make -C second-shift compound` to export an editable Blender example, run the public SDK checks and capture all the colliders. Look in `second-shift/build/compound/` for the Blender file and Briar sheet. The left foreleg combines an oriented capsule with a tapered 12-vertex hull on one body. The right foreleg uses two boxes for comparison. See [authoring](burrlings/README.md#compound-colliders).
-- `make -C second-shift physics-check` tests the simulation without a window. `make -C second-shift impacts` records a real-time first-person shot and four half-speed close-ups to `examples/burrling-physics.mp4`.
-- `make -C second-shift colliders` records the impact sequence with live physics outlines and renders all nine pieces at the same scale for each variant. The labelled sheets and clip in `examples/` use FFmpeg with drawtext and Ubuntu fonts. Dimensions come from the shapes in the solver.
-- `make -C second-shift check` checks all 6,768 rank combinations and 46 forms, tests pursuit, vaulting, pounces, Ragwing dives and group timing, minion hits, surface contacts, pause and restart, runs five input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `make -C second-shift capture` records a silent 3D camera tour with FFmpeg. Both tasks open a test window.
-- `make -C second-shift package` archives the selected build. Use `OUT=build/release SDK=../../Fieldwork/build/release` with a matching release SDK.
+- Run `zig build compound` to export an editable Blender example, run the public SDK checks and capture all the colliders. Look in `zig-out/bin/second-shift/compound/` for the Blender file and Briar sheet. The left foreleg combines an oriented capsule with a tapered 12-vertex hull on one body. The right foreleg uses two boxes for comparison. See [authoring](burrlings/README.md#compound-colliders).
+- `zig build test-physics` tests the simulation without a window. `zig build impacts` records a real-time first-person shot and four half-speed close-ups to `examples/burrling-physics.mp4`.
+- `zig build colliders` records the impact sequence with live physics outlines and renders all nine pieces at the same scale for each variant. The labelled sheets and clip in `examples/` use FFmpeg with drawtext and Ubuntu fonts. Dimensions come from the shapes in the solver.
+- `zig build test` checks all 6,768 rank combinations and 46 forms, tests pursuit, vaulting, pounces, Ragwing dives and group timing, minion hits, surface contacts, pause and restart, runs five input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `zig build capture` records a silent 3D camera tour with FFmpeg. Both tasks open a test window.
+- `zig build package` archives the selected build. Pass `-Doptimize=ReleaseFast` for a release package.

@@ -47,29 +47,19 @@ The [earlier asset-only experiment](timings.csv) had 24 pairs and a different st
 
 ## Reproduce
 
-Use Linux, GNU ld, Python 3.10+, Vulkan headers and the matching SDL releases. Run from Fieldwork with RogueShooter beside it. Set `STOCK_SDL` and `FIXED_SDL` to two absolute static library paths. In these worktrees the following paths are ready.
+Run from the RogueShooter root on Linux with Zig 0.16.0, Python 3.10 or newer and an offscreen Vulkan driver. Zig builds the two variants with its bundled linker. The first invocation below builds the single-pass version for both games. Use the second prefix for the control to keep each build's runtime files together.
 
 ```sh
-set -eu
-STOCK_SDL="$PWD/build/sdl/stock-sdk/lib/libSDL3.a"
-FIXED_SDL="$PWD/build/sdl/patched-sdk/lib/libSDL3.a"
-make -j6 MODE=release fieldwork
-for variant in stock single; do
-  lib="$STOCK_SDL"
-  if [ "$variant" = single ]; then lib="$FIXED_SDL"; fi
-  make -j6 -f Makefile -f ../RogueShooter/tests/loading/benchmark.mk MODE=release \
-    -W build/release/startup-bench.o SDL_LIBS="$lib" BENCH_SUFFIX="-$variant" \
-    "build/release/startup-bench-$variant"
-  make -C ../RogueShooter/second-shift -j6 -f Makefile -f ../tests/loading/benchmark.mk \
-    SDK="$PWD/build/release" OUT=build/parallel -W build/parallel/startup-bench.o \
-    SDL_LIBS="$lib" BENCH_SUFFIX="-$variant" "build/parallel/startup-bench-$variant"
-done
-FW_TEST_OFFSCREEN=1 python3 ../RogueShooter/tests/loading/run.py build/combined.csv --compare-sdl --pairs 20
+zig build -j6 -Doptimize=ReleaseFast startup-bench
+zig build -j6 -Doptimize=ReleaseFast -Dsingle-pass-vulkan=false -p zig-out/stock startup-bench
+FW_TEST_OFFSCREEN=1 python3 tests/loading/run.py zig-out/comparison.csv --compare-sdl --pairs 20
 ```
+
+Use `--prefix` and `--stock-prefix` with the driver for custom install prefixes. The original CSV files above describe the earlier CMake SDL builds.
 
 ## Platform checks
 
-- Linux x64 passed the Make and Zig offscreen startup and Foundry smoke checks, including failure handling, reopening the device, support queries, automatic selection and loader ownership. Second Shift passed the menu, weapons and Kiln Row checks.
+- Linux x64 passed the offscreen startup and Foundry smoke checks, including failure handling, reopening the device, support queries, automatic selection and loader ownership. Second Shift passed the menu, weapons and Kiln Row checks.
 - Both Windows x64 games and the SDL check cross-linked with Zig 0.16.0. Under Wine 10 on the RTX 3060 Ti, the SDL startup checks, Foundry animated smoke test and Second Shift menu check passed. Native Windows presentation remains untested.
 - Apple Silicon cross-compilation covered the two SDL C files, the changed engine and Foundry C sources, the startup check and Second Shift game objects. The renderer selected Metal. All 40 Second Shift shader stages translated to MSL with `main0` using the Fieldwork SPIRV-Cross binding mapping. The Linux host has no Apple SDK or Metal runtime, so native linking, shader compilation by Metal and rendering remain unverified.
 
