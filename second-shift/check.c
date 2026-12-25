@@ -1825,7 +1825,7 @@ int main(int argc, char **argv)
    RelayOptions options = {.seed = 1219, .map_path = SHIFT_MAP};
    bool stock = argc > 1 && !strcmp(argv[1], "--stock");
    bool preview = false;
-   fw_game_config_t cfg = stock ? relay_config() : shift_config();
+   fw_game_config_t cfg = stock ? relay_config() : station_config(options.map_path);
    cfg.fixed_frame = true;
    cfg.immediate_present = true;
    cfg.input.file = NULL;
@@ -1842,6 +1842,7 @@ int main(int argc, char **argv)
          ++d;
       CHECK(d < DISTRICTS);
       options.map_path = destinations[d].path;
+      cfg.preload.map = options.map_path;
       bool capture = !strcmp(argv[1], "--postcards");
       preview = strcmp(argv[1], "--district") != 0;
       cfg.width = capture ? 1280 : 512;

@@ -179,6 +179,7 @@ typedef struct
    const fw_part_t *parts[MINION_TYPES][GIB_MESHES];
 } Station;
 
+fw_game_config_t station_config(const char *map);
 fw_game_module_t station_module(void);
 
 void ragwing_step(Station *s, Minion *b, fw_vec3_t player, unsigned index);

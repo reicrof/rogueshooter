@@ -528,7 +528,7 @@ bool wk_meshes(
           !memcmp(&last->tint, &p->finish, sizeof p->finish))
          last->count++;
       else
-         batches[count++] = (fw_part_batch_t){art->meshes[i], m, 1, p->finish};
+         batches[count++] = (fw_part_batch_t){.part = art->meshes[i], .poses = m, .count = 1, .tint = p->finish};
    }
    *out = (fw_parts_t){batches, count};
    return true;

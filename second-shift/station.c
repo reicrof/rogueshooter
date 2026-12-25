@@ -556,6 +556,15 @@ static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *
    }
 }
 
+fw_game_config_t station_config(const char *map)
+{
+   static const char *const parts[] = {STATION_PARTS NULL};
+   static const char *const models[] = {STATION_MODELS NULL};
+   fw_game_config_t config = shift_config();
+   config.preload = (fw_preload_t){.map = map, .parts = parts, .models = models};
+   return config;
+}
+
 fw_game_module_t station_module(void)
 {
    static const fw_game_map_ops_t maps = {prepare, activate, release};

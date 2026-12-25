@@ -30,6 +30,6 @@ int main(int argc, char **argv)
       }
       options.map_path = destinations[i].path;
    }
-   fw_game_config_t config = shift_config();
+   fw_game_config_t config = station_config(options.map_path);
    return fw_game_run(&config, &module, &options);
 }

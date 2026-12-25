@@ -5,10 +5,13 @@ OUT ?= build
 include gameplay.mk
 CPPFLAGS += $(FW_INCLUDES) -I$(KIT) -I$(OUT)
 CFLAGS += -std=gnu11 -g -O2 -Wall -Wextra -Werror
-LDLIBS += $(SDL_LIBS) -pthread -ldl -lm
+CC_TARGET := $(shell $(CC) -dumpmachine)
+TARGET_OS ?= $(if $(or $(findstring windows,$(CC_TARGET)),$(findstring mingw,$(CC_TARGET))),Windows,$(shell uname -s))
+LDLIBS += $(SDL_LIBS) $(if $(filter Windows,$(TARGET_OS)),-lws2_32,-pthread -ldl) -lm
 COMMON := $(GAMEPLAY) $(addprefix $(OUT)/,station.o menu.o backdrop.o workshop.o arsenal.o sound.o hands.o handling.o pursuit.o freight.o ragwing.o fragments.o game-gibs.o) $(SDK)/libfieldwork.a
-SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.spv))
-SHADERS += $(addprefix $(OUT)/shaders/,grain.frag.spv smooth.frag.spv backdrop_blur.frag.spv backdrop_grade.frag.spv)
+SHADER_EXT := $(if $(filter Darwin,$(TARGET_OS)),msl,spv)
+SHADERS := $(patsubst $(SDK)/%,$(OUT)/%,$(wildcard $(SDK)/shaders/*.$(SHADER_EXT)))
+SHADERS += $(addprefix $(OUT)/shaders/,$(addsuffix .frag.$(SHADER_EXT),grain smooth backdrop_blur backdrop_grade))
 BREEDS := Briar Ripsaw Hoarfrost Nightbloom
 BURR_ASSETS := $(foreach name,$(BREEDS),$(name).glb gibs/$(name).glb)
 GUNS := $(addprefix $(OUT)/assets/,forge.glb lever.glb shotgun.glb sidearm.glb revolver.glb melee.glb throwable.glb)
@@ -20,6 +23,11 @@ DATA := $(YARD_SOUNDS) $(addprefix $(OUT)/assets/maps/,$(addsuffix .glb,$(DISTRI
 
 .PHONY: all run art check capture
 all: $(OUT)/second-shift
+# Use the staged asset lists for startup hints. The selected map comes from the launch options.
+STATION_MODELS := $(addprefix assets/burrlings/,$(addsuffix .glb,$(BREEDS)))
+STATION_PARTS := $(filter-out assets/maps/% $(STATION_MODELS),$(patsubst $(OUT)/%,%,$(filter %.glb,$(DATA))))
+$(OUT)/station.o: CPPFLAGS += -DSTATION_PARTS='$(foreach file,$(STATION_PARTS),"$(file)",)' \
+                            -DSTATION_MODELS='$(foreach file,$(STATION_MODELS),"$(file)",)'
 GAME_ENTITIES := entities.inc
 include ../editor_catalog.mk
 $(OUT)/editor_catalog.o $(OUT)/fieldwork.entities: freight.inc
@@ -117,6 +125,16 @@ $(OUT)/assets/audio/CREDITS.md: assets/audio/CREDITS.md
 # A shader can move from a game override to the SDK between builds.
 # Only load dependency files for sources we still compile locally.
 LOCAL_FRAGMENTS := $(notdir $(wildcard shaders/*.frag $(KIT)/comic/*.frag)) pbr_skinned.frag pbr_map.frag
+ifeq ($(SHADER_EXT),msl)
+# Compile the same local overrides for Metal. Copy all other native stages from Fieldwork.
+SHADERCROSS ?= shadercross
+METAL_OVERRIDES := $(filter $(SHADERS),$(addprefix $(OUT)/shaders/,$(addsuffix .msl,$(sort $(LOCAL_FRAGMENTS)))))
+$(METAL_OVERRIDES): %.msl: %.spv
+	$(SHADERCROSS) $< -d MSL --msl-version 2.2.0 -o $@
+$(OUT)/shaders/%.msl: $(SDK)/shaders/%.msl Makefile
+	@mkdir -p $(@D)
+	@cp $< $@
+endif
 -include $(wildcard $(OUT)/*.d $(OUT)/relay/*.d) $(addprefix $(OUT)/shaders/,$(addsuffix .spv.d,$(sort $(LOCAL_FRAGMENTS))))
 
 .PHONY: check-districts postcards district-tour district-video
