@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #define FW_PBR
 #include "lighting.glsl"
+#include "print_light.glsl"
 #include "stock.glsl"
 #include "paper.glsl"
 layout(location=0) in vec3 n;
@@ -28,5 +29,6 @@ void main(){
         c*=.763+.21*key-.16*seam+.14*fibre(panel*vec2(14.,2.));
     }
     c+=surfaceGrain(tex,depth,printSettings(env.atmosphereTint.z))*(glow ? .35 : 1.);
+    if (!glow) c=c*mix(.48,1.,printOutdoor(world,normal))+printLamps(c,world,normal,viewDirection(env.eye-world));
     pixel=vec4(c,glow ? -depth : depth);
 }

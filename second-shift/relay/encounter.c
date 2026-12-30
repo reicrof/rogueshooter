@@ -129,7 +129,7 @@ void relay_fit(fw_game_t *g, RelayUpgrade upgrade)
    fw_game_set_paused(g, false);
    fw_window_capture(g->window, true);
    if (app->confirm)
-      fw_audio_play(app->audio, 0, app->confirm, .6f, false);
+      fw_audio_play(app->audio, app->audio_bus, app->confirm, .6f, false);
 }
 
 bool relay_defeat(RelayEncounter *encounter, Warden *w)
@@ -178,7 +178,7 @@ fw_entity_id_t relay_target(const RelayEncounter *encounter, fw_alloc_t *frame, 
    bool found = fw_scene_ray_next(&ray, NULL, &hit, NULL);
    if (wall)
       *wall = found && hit.kind == FW_SCENE_FIXED && !hit.entity.value ? hit.surface : (fw_surface_hit_t){0};
-   if (found && hit.kind == FW_SCENE_BOX)
+   if (found && (hit.kind == FW_SCENE_BOX || hit.kind == FW_SCENE_PART || hit.kind == FW_SCENE_SKIN))
       return hit.entity;
    return (fw_entity_id_t){0};
 }
@@ -207,9 +207,9 @@ void relay_update(fw_game_t *g, bool paused)
    {
       fw_entity_id_t target = r->pending_shot ? r->shot_target : relay_sample_target(g, 1);
       if (app->pulse)
-         fw_audio_play(app->audio, 0, app->pulse, .5f, false);
+         fw_audio_play(app->audio, app->audio_bus, app->pulse, .5f, false);
       if (relay_shoot(app->encounter, target) && app->confirm)
-         fw_audio_play(app->audio, 0, app->confirm, .35f, false);
+         fw_audio_play(app->audio, app->audio_bus, app->confirm, .35f, false);
    }
    r->pending_shot = false;
 

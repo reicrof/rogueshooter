@@ -1,4 +1,6 @@
 #include "sound.h"
+#include "sound_defs.h"
+#include "fieldwork_effects.h"
 #include "fieldwork/log.h"
 #include <stdio.h>
 #include <string.h>
@@ -21,50 +23,130 @@ static void clip_path(char path[100], Cue cue, unsigned i)
       snprintf(path, 100, "assets/audio/%s%s.wav", cue == FX_BURST ? "" : "yard/", names[cue]);
 }
 
-bool sound_init(SoundBank *bank, fw_audio_t *audio)
+static const uint32_t sound_ids[FX_COUNT][3] = {
+    {SND_RS_PISTOL0, SND_RS_PISTOL1, SND_RS_PISTOL2},
+    {SND_RS_WHEEL0, SND_RS_WHEEL1, SND_RS_WHEEL2},
+    {SND_RS_RIFLE0, SND_RS_RIFLE1, SND_RS_RIFLE2},
+    {SND_RS_LONG0, SND_RS_LONG1, SND_RS_LONG2},
+    {SND_RS_AUTO0, SND_RS_AUTO1, SND_RS_AUTO2},
+    {SND_RS_SCATTER0, SND_RS_SCATTER1, SND_RS_SCATTER2},
+    {SND_RS_PATROL0, SND_RS_PATROL1, SND_RS_PATROL2},
+    {SND_RS_BLAST0, SND_RS_BLAST1, SND_RS_BLAST2},
+    {SND_RS_FLESH0, SND_RS_FLESH1},
+    {SND_RS_HURT0, SND_RS_HURT1},
+    {SND_RS_STEEL0, SND_RS_STEEL1},
+    {SND_RS_STONE0, SND_RS_STONE1},
+    {SND_RS_WOOD0, SND_RS_WOOD1},
+    {SND_RS_CATCH0},
+    {SND_RS_WITHDRAW0},
+    {SND_RS_SEAT0},
+    {SND_RS_BOLT0},
+    {SND_RS_OPEN0},
+    {SND_RS_SHELLS0},
+    {SND_RS_CLOSE0},
+    {SND_RS_CYLINDER0},
+    {SND_RS_INDEX0},
+    {SND_RS_PUMP0},
+    {SND_RS_LEVER0},
+    {SND_RS_PIN0},
+    {SND_RS_SWING0},
+    {SND_RS_POUCH0},
+    {SND_RS_RAGWING_BURST0},
+};
+
+fw_effect_catalog_t sound_catalog(void)
 {
-   bank->mixer = audio;
-   if (!audio)
-      return true;
-   bool ok = true;
-   for (Cue cue = 0; cue < FX_COUNT; cue++)
-      for (unsigned i = 0; i < takes(cue); i++)
-      {
-         char path[100];
-         clip_path(path, cue, i);
-         bank->clips[cue][i] = fw_audio_load_wav(audio, path);
-         if (!bank->clips[cue][i])
-         {
-            fw_log(FW_LOG_WARNING, "sound", "Cannot load %s", path);
-            ok = false;
-         }
-      }
-   return ok;
+   return fw_generated_effects;
 }
 
-void sound_play(SoundBank *bank, Cue cue, float gain)
+bool sound_init(SoundBank *bank, fw_game_t *game)
 {
-   unsigned n = bank->next[cue]++;
-   const fw_audio_clip_t *clip = bank->clips[cue][n % takes(cue)];
-   if (!clip || gain <= 0)
+   bank->game = game;
+   bank->mixer = fw_game_effect_audio(game);
+   if (!bank->mixer)
+      return true;
+   bank->hrtf = fw_audio_configure_spatial(bank->mixer,
+       &(fw_audio_spatial_config_t){.mode = FW_AUDIO_HRTF, .max_hrtf_voices = 32});
+   if (!bank->hrtf)
+      fw_log(FW_LOG_WARNING, "sound", "HRTF unavailable; using stereo: %s", fw_audio_error());
+   for (Cue cue = 0; cue < FX_COUNT; ++cue)
+      for (unsigned i = 0; i < takes(cue); ++i)
+         if (!(bank->clips[cue][i] = fw_game_effect_clip(game, sound_ids[cue][i])))
+            return false;
+   return fw_audio_bus_reverb(bank->mixer, 0, .55f) && fw_audio_bus_reverb(bank->mixer, 1, 0);
+}
+
+bool sound_bind(SoundBank *bank, const fw_physics_t *world, const fw_acoustics_t *rooms)
+{
+   if (!bank->mixer)
+      return true;
+   if (!fw_audio_configure_occlusion(bank->mixer, world, &(fw_audio_occlusion_config_t){.max_rays = 32}))
+      return false;
+   bank->bound_world = world;
+   if (!fw_audio_configure_acoustics(bank->mixer, rooms, NULL))
+   {
+      sound_unbind(bank, world);
+      return false;
+   }
+   fw_audio_reset_reverb(bank->mixer);
+   return true;
+}
+
+void sound_unbind(SoundBank *bank, const fw_physics_t *world)
+{
+   if (bank->mixer && bank->bound_world == world)
+   {
+      fw_audio_configure_occlusion(bank->mixer, NULL, NULL);
+      fw_audio_configure_acoustics(bank->mixer, NULL, NULL);
+      bank->bound_world = NULL;
+   }
+}
+
+void sound_play_at(SoundBank *bank, Cue cue, float gain, fw_vec3_t position)
+{
+   if (!bank->game || cue >= FX_COUNT || gain <= 0)
       return;
-   // Budget the eight Relay voices. Rapid fire can replace old report tails
-   // without drowning out a hit, the suit taking damage or a new reload.
-   unsigned slot = cue < FX_BLAST    ? n % 3
-                   : cue == FX_BLAST ? 3
-                   : cue == FX_BURST ? 4
-                   : cue == FX_HURT  ? 5
-                   : cue <= FX_WOOD  ? 6
-                                     : 7;
+   unsigned n = bank->next[cue]++;
    if (bank->record)
    {
       char path[100];
       clip_path(path, cue, n % takes(cue));
+      unsigned slot = cue < FX_BLAST ? n % 3 : cue == FX_BLAST ? 3 : cue == FX_BURST ? 4 :
+                      cue == FX_HURT ? 5 : cue <= FX_WOOD ? 6 : 7;
       bank->record(path, slot, gain);
    }
-   if (bank->voices[slot])
-      fw_audio_stop(bank->mixer, bank->voices[slot]);
-   bank->voices[slot] = fw_audio_play(bank->mixer, 0, clip, gain, false);
+   if (!fw_sound_emit_ex(bank->game, sound_ids[cue][n % takes(cue)], position,
+                        (fw_effect_params_t){.volume = gain}))
+      ++bank->failed_emissions;
+}
+
+void sound_play(SoundBank *bank, Cue cue, float gain)
+{
+   if (!bank->game)
+      return;
+   fw_view_t view = fw_game_play_view(bank->game, 1);
+   fw_vec3_t muzzle = fw_add(view.camera.eye, fw_add(fw_scale(view.forward, .6f), fw_scale(view.right, .18f)));
+   sound_play_at(bank, cue, gain, muzzle);
+}
+
+void sound_explosion(SoundBank *bank, fw_vec3_t position, float scale, bool repeat)
+{
+   sound_play_at(bank, FX_BLAST, repeat ? .37f : .66f, position);
+   if (!fw_effect_emit_ex(bank->game, FX_RS_EXPLOSION, position,
+                         (fw_effect_params_t){.scale = scale, .intensity = repeat ? .5f : 1}))
+      ++bank->failed_emissions;
+}
+
+void sound_impact(SoundBank *bank, fw_vec3_t position, fw_vec3_t normal)
+{
+   if (!fw_effect_emit_ex(bank->game, FX_RS_IMPACT, position, (fw_effect_params_t){.direction = normal}))
+      ++bank->failed_emissions;
+}
+
+void sound_muzzle(SoundBank *bank, fw_vec3_t position)
+{
+   if (!fw_effect_emit(bank->game, FX_RS_MUZZLE, position))
+      ++bank->failed_emissions;
 }
 
 Cue shot_cue(const Loadout *k, const wk_result_t *v)

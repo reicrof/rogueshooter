@@ -236,7 +236,7 @@ void arsenal_event(fw_game_t *g, const fw_game_event_t *ev)
          unsigned bit = frame_next(k->slot, build, k->axis);
          if (bit && (s->lab.active || k->salvage || s->shift.tickets) && frame_set(k, build.stage, build.fitted | bit))
          {
-            sound_play(&s->sounds, FX_CATCH, .32f);
+            s->sounds.equip_pending = true;
             if (s->lab.active)
                return;
             if (k->salvage)
@@ -353,9 +353,8 @@ static void step_charge(fw_game_t *g, uint64_t tick)
    }
    if (age % 6)
       return;
-   fw_vec3_t offset = fw_sub(c->position, c->launch.camera.eye);
    freight_blast(g, c->position, stat(&v, "radius", 1.5f) + 1);
-   sound_play(&s->sounds, FX_BLAST, (age ? .37f : .66f) * 8 / fmaxf(8, sqrtf(fw_dot(offset, offset))));
+   sound_explosion(&s->sounds, c->position, fmaxf(.5f, stat(&v, "radius", 1.5f) / 1.5f), age != 0);
    bool struck = false;
    for (unsigned i = 0; i < ROOSTS + e->level.warden_count; i++)
    {
@@ -394,6 +393,19 @@ static void step_charge(fw_game_t *g, uint64_t tick)
    }
 }
 
+static bool impact_surface(fw_game_t *g, const fw_view_t *view, fw_vec3_t direction, fw_scene_hit_t *hit)
+{
+   const Station *s = g->state;
+   fw_alloc_tmp_t tmp = fw_alloc_tmp_begin(g->frame);
+   fw_scene_draw_t scene = fw_game_build_scene(g, view, 1);
+   fw_pick_ray_t ray = {.origin = view->camera.eye, .direction = direction, .range = 45};
+   fw_scene_ray_query_t query = {.scene = &scene, .world = s->shift.relay.encounter->world,
+                                .scratch = g->frame, .ray = ray};
+   bool found = fw_scene_ray_next(&query, NULL, hit, NULL);
+   fw_alloc_tmp_end(&tmp);
+   return found;
+}
+
 static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const wk_result_t *v, uint64_t tick)
 {
    Station *s = g->state;
@@ -419,12 +431,12 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
       {
          const Cargo *c = ref.object;
          freight_push(e, c, view.forward, 4.2f);
-         sound_play(&s->sounds, c->type == CRATE || c->type == REEL ? FX_WOOD : FX_STEEL, .45f);
+         sound_play_at(&s->sounds, c->type == CRATE || c->type == REEL ? FX_WOOD : FX_STEEL, .45f, p);
          return false;
       }
       bool contact = hit(s, center, 1 + (int)((power + stat(v, "poise", 0)) / 24), view.forward, tick);
       if (contact)
-         sound_play(&s->sounds, FX_FLESH, .59f);
+         sound_play_at(&s->sounds, FX_FLESH, .59f, p);
       return contact;
    }
    unsigned pellets =
@@ -432,26 +444,41 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
    bool struck = false;
    bool target_plate = false;
    const Cargo *stock = NULL;
+   fw_vec3_t contact = fw_add(view.camera.eye, fw_scale(view.forward, 6));
+   bool scenery_hit = false;
    for (unsigned i = 0; i < pellets; i++)
    {
       fw_entity_id_t target = center;
       float spread = discrete ? spec.spread : stat(v, "spread", 3);
       fw_vec3_t dir = view.forward;
-      if (i || (pellets == 1 && spread > .12f))
+      fw_view_t ray = view;
+      bool resample = i || (pellets == 1 && spread > .12f);
+      if (resample)
       {
          // Centre pellet and a deterministic cone. Precision still matters at range.
          float angle = i * 2.4f + tick * 1.37f, radius = (i ? .015f * sqrtf(i / (float)pellets) : .0031f) * spread;
          fw_camera_t cam = view.camera;
          cam.yaw += cosf(angle) * radius;
          cam.pitch += sinf(angle) * radius;
-         fw_view_t ray = fw_game_view(g, cam);
-         fw_alloc_tmp_t temp = fw_alloc_tmp_begin(g->frame);
-         fw_scene_draw_t scene = fw_game_build_scene(g, &ray, 1);
-         target = relay_aim(g, &ray, &scene);
+         ray = fw_game_view(g, cam);
          dir = ray.forward;
-         fw_alloc_tmp_end(&temp);
       }
+      fw_scene_hit_t surface;
+      bool found = impact_surface(g, &ray, dir, &surface);
+      if (resample)
+         target = found && surface.kind != FW_SCENE_FIXED ? surface.entity : (fw_entity_id_t){0};
       fw_entity_ref_t ref = fw_entity_lookup(g->entities, target);
+      if (found)
+      {
+         contact = surface.surface.point;
+         if (!target.value || ref.kind == STATION_FREIGHT || ref.kind == RELAY_BULKHEAD)
+         {
+            const Cargo *cargo = ref.kind == STATION_FREIGHT ? ref.object : NULL;
+            unsigned sprite = cargo ? (cargo->type == CRATE || cargo->type == REEL ? 3 : 2) : 1;
+            impact_mark(g, &surface, sprite, pellets > 1 ? .055f : .085f);
+            scenery_hit = true;
+         }
+      }
       if (ref.kind == STATION_FREIGHT)
       {
          const Cargo *c = ref.object;
@@ -466,17 +493,13 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
    }
    // One impact for the whole volley. A miss into open sky makes no ricochet.
    if (struck)
-      sound_play(&s->sounds, FX_FLESH, .31f);
+      sound_play_at(&s->sounds, FX_FLESH, .31f, contact);
    else if (stock)
-      sound_play(&s->sounds, stock->type == CRATE || stock->type == REEL ? FX_WOOD : FX_STEEL, .41f);
+      sound_play_at(&s->sounds, stock->type == CRATE || stock->type == REEL ? FX_WOOD : FX_STEEL, .41f, contact);
    else if (target_plate)
-      sound_play(&s->sounds, FX_STEEL, .41f);
-   else
-   {
-      fw_ray_hit_t wall = fw_physics_ray_fixed(s->shift.relay.encounter->world, view.camera.eye, view.forward, 45);
-      if (wall.body)
-         sound_play(&s->sounds, FX_STONE, .29f * 6 / fmaxf(6, wall.distance));
-   }
+      sound_play_at(&s->sounds, FX_STEEL, .41f, contact);
+   else if (scenery_hit)
+      sound_play_at(&s->sounds, FX_STONE, .29f, contact);
    return struck || target_plate;
 }
 
@@ -520,6 +543,11 @@ void arsenal_tick(fw_game_t *g)
       }
       else
          w->ammo = weapon_capacity(k, k->slot);
+   }
+   if (s->sounds.equip_pending)
+   {
+      s->sounds.equip_pending = false;
+      sound_play(&s->sounds, FX_CATCH, .32f);
    }
    mechanism_tick(&s->sounds, k, tick);
    step_charge(g, tick);
@@ -583,6 +611,11 @@ void arsenal_tick(fw_game_t *g)
    ++r->shots;
    Cue report = shot_cue(k, &v);
    sound_play(&s->sounds, report, hand_weapon(k->slot) ? .42f : report == FX_AUTO ? .43f : .53f);
+   if (!hand_weapon(k->slot))
+   {
+      fw_view_t muzzle = fw_game_play_view(g, 1);
+      sound_muzzle(&s->sounds, fw_add(muzzle.camera.eye, fw_scale(muzzle.forward, .75f)));
+   }
    if (hand_weapon(k->slot))
       k->impact = tick + w->gun.action_ticks * 2 / 5;
    else

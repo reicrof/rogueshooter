@@ -6,6 +6,7 @@ const Step = Build.Step;
 const Compile = Step.Compile;
 const Path = Build.LazyPath;
 const files = @import("fieldwork").files;
+const world_build = @import("tools/world_build.zig");
 const Strings = files.Strings;
 const flags = &.{ "-std=gnu11", "-Wall", "-Wextra" };
 const shift = "second-shift";
@@ -174,6 +175,14 @@ fn recipes(b: *Build) struct { Path, Path } {
 
 fn stationData(r: Runtime, m: *Build.Module, common: *Build.Module) void {
     const b = r.p.b;
+    const fx = world_build.translate(b, b.path(shift ++ "/sound_defs.h"), r.p.target, r.p.optimize);
+    fx.addIncludePath(r.p.fw.artifact("fieldwork").getEmittedIncludeTree());
+    m.addIncludePath(world_build.effects(b, r.p.fw.path("tools"), fx));
+    const atlas = b.addSystemCommand(&.{ "python3", "second-shift/art/effect_atlas.py" });
+    atlas.addFileInput(b.path("second-shift/art/effect_atlas.py"));
+    r.put(atlas.addOutputFileArg("impacts.png"), "assets/effects/impacts.png");
+    for ([_][]const u8{ "default.hrtf", "HRTF-NOTICE.txt", "HRTF-LICENSE.txt" }) |name|
+        r.put(r.p.fw.path(b.fmt("assets/audio/{s}", .{name})), b.fmt("assets/audio/{s}", .{name}));
     var parts: std.Io.Writer.Allocating = .init(b.allocator);
     var models: std.Io.Writer.Allocating = .init(b.allocator);
     for ([_][]const u8{ kit ++ "/assets", shift ++ "/assets", shift ++ "/burrlings/assets", shift ++ "/burrlings/assets/gibs" }, 0..) |dir, i| {
@@ -214,7 +223,7 @@ pub fn build(b: *Build) void {
     const game = p.module(&.{"second-shift/station.c"});
     stationData(r, game, common);
     const gameplay = b.addLibrary(.{ .name = "gameplay", .root_module = common });
-    game.addCSourceFiles(.{ .files = &.{ "second-shift/menu.c", "second-shift/backdrop.c", "second-shift/workshop.c", "second-shift/arsenal.c", "second-shift/sound.c", "second-shift/hands.c", "second-shift/handling.c", "second-shift/pursuit.c", "second-shift/freight.c", "second-shift/ragwing.c", "second-shift/fragments.c", "second-shift/burrlings/gibs.c" }, .flags = flags });
+    game.addCSourceFiles(.{ .files = &.{ "second-shift/menu.c", "second-shift/backdrop.c", "second-shift/workshop.c", "second-shift/arsenal.c", "second-shift/sound.c", "second-shift/atmosphere.c", "second-shift/hands.c", "second-shift/handling.c", "second-shift/pursuit.c", "second-shift/freight.c", "second-shift/ragwing.c", "second-shift/fragments.c", "second-shift/burrlings/gibs.c" }, .flags = flags });
     for ([_][]const u8{ "courier", "frontier" }) |extra| {
         const file = b.fmt("second-shift/{s}.c", .{extra});
         if (present(b, file)) game.addCSourceFile(.{ .file = b.path(file), .flags = flags });
@@ -243,6 +252,13 @@ pub fn build(b: *Build) void {
     const test_app = r.exe(checks, "check", check);
     const physics = r.exe(checks, "physics-check", p.module(&.{ "second-shift/physics_check.c", "second-shift/fragments.c", "second-shift/burrlings/gibs.c" }));
     const tests = b.step("test", "Run Rogue Shooter tests offscreen");
+    const effects_check = p.module(&.{"second-shift/effects_check.c"});
+    effects_check.linkLibrary(station);
+    effects_check.linkLibrary(gameplay);
+    const effects_app = r.exe(checks, "effects-check", effects_check);
+    const effects = b.step("test-effects", "Check spatial sounds, decals, volumes and map lifetimes offscreen");
+    _ = r.command(effects, effects_app, checks, &.{}, true);
+    tests.dependOn(effects);
     const phys = b.step("test-physics", "Run physics checks");
     _ = r.command(phys, physics, checks, &.{}, true);
     tests.dependOn(phys);
@@ -419,8 +435,11 @@ fn benchmarks(r: Runtime, station: *Compile, gameplay: *Compile, single: bool) v
     if (r.p.target.result.os.tag != .linux) return;
     const b = r.p.b;
     const fw = r.p.fw;
-    const ready = b.step("startup-bench", "Build both instrumented startup benchmarks on Linux");
+    const ready = b.step("startup-bench", "Build available instrumented startup benchmarks on Linux");
     startupBench(r, &.{ station, gameplay }, single, ready, false);
+    // Foundry belongs to the engine's optional legacy sample checkout.
+    // Configuring a standalone game must also work with the current SDK layout.
+    fw.builder.build_root.handle.access(b.graph.io, "shaders/game", .{}) catch return;
     const foundry = Runtime.init(r.p, "foundry");
     shaders(foundry, .stock);
     const root = fw.path("shaders/game");

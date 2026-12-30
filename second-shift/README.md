@@ -33,6 +33,14 @@ Use the mouse, arrow keys or Tab. Choose **Start run** to begin. During a run, *
 
 Choose **Developer** from either menu to tune print grain against a sharp, paused view. Use **Apply** to keep the preview for this session. **Cancel** or **Esc** restores all three settings as they were when you opened the page. **Reset** previews the defaults. The F1 shed uses the same settings.
 
+### Spatial sound and atmosphere
+
+Fieldwork's HRTF renderer is enabled by default for headphone listening, with stereo fallback if its filter bank cannot load. Shots, impacts and creature bursts have world positions and distance attenuation. Fixed walls muffle them. Weapon handling and suit feedback stay centered. Room acoustics add short reflections under the platform canopy and longer tails in the generating hall; the open Saltworks areas use quieter, shorter reflections. Audio follows the primary camera and pauses with the game.
+
+Bullet impacts leave projected marks on scenery and freight. Marks on crates, drums and reels follow their physical movement. Creature spray becomes surface decals in each breed's color, and charges leave scorches. Marks fade after 20–30 seconds; restarting or changing maps clears the level's effects.
+
+The four districts use local haze, steam, shadowed lamp beams and automatic skylight. Charges add sparks, rising smoke, a short flash and distance-limited camera shake. Volume animation follows game time, including pause. F12 exposes the named volumes and acoustic rooms for inspection. The acoustic regions start from the station's room layout or the additional districts' encounter markers; edits to acoustic rooms currently last for the session.
+
 ### Choose a route
 
 Press **Esc**, browse with **← / →** and press **R** to start fresh. **Esc** cancels the selection and resumes your run. To try a map while keeping your current run, use **F1 → Map** instead.
@@ -191,12 +199,17 @@ Keep a sibling Fieldwork checkout at `../Fieldwork`. Run these commands from the
 ```sh
 zig build -j6
 zig build -j6 test-menu test-physics
+zig build -j6 test-effects
 zig build -j6 test
 zig build run
 zig build -Doptimize=ReleaseFast package
 ```
 
-The game and its private runtime files live in `zig-out/bin/second-shift/`. Use `-p` to keep release or cross-target outputs separate. The package step writes `Rogue-Shooter.tar.gz` or `Rogue-Shooter.zip` under that prefix. The check programs use worker physics. The full test includes the entity catalog, menu, physics and routes.
+The game and its private runtime files live in `zig-out/bin/second-shift/`. Use `-p` to keep release or cross-target outputs separate. The package step writes `Rogue-Shooter.tar.gz` or `Rogue-Shooter.zip` under that prefix. The check programs use worker physics. The full test includes the entity catalog, menu, physics, spatial effects and routes.
+
+The current port uses the sibling Fieldwork SDK layout with optional engine samples under `test/`. A default game build does not need the old Foundry sample paths. `test-effects` runs offscreen and checks HRTF initialization, map occlusion bindings, acoustic regions, moving decal receivers, particles, rendered decal/volume differences, frozen effects while paused, restart cleanup and all four maps. Its comparison images are saved beside the check executable.
+
+`sound_defs.h` declares the reflected sound and effect catalog. Zig generates its stable IDs using the SDK helper in `tools/world_build.zig`; `sound.c` emits cues only from gameplay ticks. `art/effect_atlas.py` generates the impact sheet during the build. The staged HRTF filter includes the engine's notice and license. `atmosphere.c` owns acoustic profiles and frame-only volume/light descriptions. The painted shaders sample Fieldwork's automatic skylight and local lights while retaining their signed-depth ink pass. GTAO remains disabled because that pass uses HDR alpha for outlines; enabling it requires changing the ink pipeline first. The effect catalog supports the engine's recording system, but this port does not enable a full-game replay mode.
 
 ### Regenerate the districts
 

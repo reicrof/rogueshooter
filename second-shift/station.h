@@ -81,6 +81,9 @@ typedef struct
    FragmentBurst effects[ROOSTS];
    Minion *animals;
    fw_world_ref_t animal_records;
+   fw_acoustics_t acoustics;
+   SoundBank *sounds;
+   fw_alloc_t *level;
 } Habitat;
 
 // Host-owned so replacing the live map never loses the return point.
@@ -181,6 +184,10 @@ typedef struct
 
 fw_game_config_t station_config(const char *map);
 fw_game_module_t station_module(void);
+void atmosphere_prepare(Habitat *habitat, const RelayEncounter *encounter);
+void atmosphere_draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene);
+void impact_mark(fw_game_t *game, const fw_scene_hit_t *hit, unsigned sprite, float radius);
+void spray_marks(fw_game_t *game);
 
 void ragwing_step(Station *s, Minion *b, fw_vec3_t player, unsigned index);
 void ragwing_burst(const Station *s, const Minion *b, unsigned index, float scale, GibBurst *burst);

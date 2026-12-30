@@ -34,7 +34,7 @@ static void confirm(Shift *s, const char *notice)
    s->notice_until = s->relay.encounter->run.time.game_ticks + FW_TICKS_MS(1800);
    s->notice = notice;
    if (s->relay.confirm)
-      fw_audio_play(s->relay.audio, 0, s->relay.confirm, .55f, false);
+      fw_audio_play(s->relay.audio, s->relay.audio_bus, s->relay.confirm, .55f, false);
 }
 
 static void event(fw_game_t *g, const fw_game_event_t *ev)

@@ -43,7 +43,6 @@ void freight_save(const Freight *f, fw_game_t *g, CargoSave *saved);
 unsigned freight_draw(
     const fw_scene_context_t *ctx,
     fw_part_batch_t *parts,
-    fw_rigid_batch_t *pick,
     fw_scene_draw_t *scene,
     fw_light_t *lights);
 void freight_push(RelayEncounter *e, const Cargo *cargo, fw_vec3_t dir, float speed);

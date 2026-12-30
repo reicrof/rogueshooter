@@ -10,6 +10,7 @@ Keep the [Fieldwork checkout](../Fieldwork/) next to this repository. Put Zig 0.
 | `zig build run` | Launch Rogue Shooter |
 | `zig build -j4 all` | Build the games, weapon tools and checks |
 | `zig build -j4 test` | Run the Rogue Shooter checks offscreen |
+| `zig build -j4 test-effects` | Check spatial audio, decals and volumetric lighting offscreen |
 | `zig build -j4 -Doptimize=ReleaseFast package` | Create the release archive in `zig-out/` |
 
 Zig builds Fieldwork, SDL3 and the shader compiler from source. The first build downloads the engine's pinned dependencies. Python generates the weapon catalog. Rendering uses Vulkan on Linux and Windows and Metal on macOS.

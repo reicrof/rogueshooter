@@ -19,6 +19,8 @@ vec4 tissue(){
     color+=glaze*glaze*vec3(.12,.12,.13);
     float rim=1.-smoothstep(.05,.46,dot(n,v));
     color+=vec3(1.,.85,.76)*(.47*spec+.12*rim)*wet;
+    vec3 world=env.eye-eyeDelta;
+    color=color*mix(.48,1.,printOutdoor(world,n))+printLamps(base,world,n,v);
     return vec4(color,depth);
 }
 void main(){

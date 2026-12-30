@@ -61,6 +61,7 @@ static void activate_map(fw_game_t *g, const fw_game_map_t *ready)
    Relay *app = g->state;
    app->encounter = ready->data;
    app->drawing = ready->drawing;
+   app->drawing.geometry = fw_geometry_static();
    app->menu = false;
    fw_game_set_paused(g, false);
 }
@@ -76,7 +77,11 @@ static bool start(fw_game_t *g)
       return false;
 
    const unsigned slots = 8;
-   app->audio = fw_audio_open(&slots, 1);
+   app->audio = fw_game_effect_audio(g);
+   app->owns_audio = !app->audio;
+   app->audio_bus = app->owns_audio ? 0 : 1;
+   if (app->owns_audio)
+      app->audio = fw_audio_open(&slots, 1);
    if (app->audio)
    {
       app->pulse = fw_audio_load(app->audio, CARBINE_SHOT);
@@ -91,7 +96,8 @@ static bool start(fw_game_t *g)
 static void shutdown(fw_game_t *g)
 {
    Relay *app = g->state;
-   fw_audio_close(app->audio);
+   if (app->owns_audio)
+      fw_audio_close(app->audio);
 }
 
 static void set_menu(fw_game_t *g, bool menu)

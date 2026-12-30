@@ -16,7 +16,7 @@ static const fw_vec3_t sizes[STOCK_TYPES] = {
 bool freight_load(fw_game_t *g)
 {
    Station *s = g->state;
-   const fw_part_library_t *lib = fw_renderer_load_parts(g->renderer, "assets/freight.glb");
+   const fw_part_library_t *lib = fw_renderer_load_pickable_parts(g->renderer, "assets/freight.glb");
    for (int i = 0; i < STOCK_TYPES; i++)
       if (!lib || !(s->stock[i] = fw_part_find(lib, names[i])))
          return false;
@@ -147,7 +147,6 @@ static fw_part_pose_t transform(fw_body_pose_t p)
 unsigned freight_draw(
     const fw_scene_context_t *ctx,
     fw_part_batch_t *parts,
-    fw_rigid_batch_t *pick,
     fw_scene_draw_t *scene,
     fw_light_t *lights)
 {
@@ -163,7 +162,6 @@ unsigned freight_draw(
    if (!f->count)
       return 0;
    fw_part_pose_t *poses = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, f->count);
-   fw_instance_t *boxes = fw_alloc_push_struct_array(ctx->frame, fw_instance_t, f->count);
    fw_entity_id_t *ids = fw_alloc_push_struct_array(ctx->frame, fw_entity_id_t, f->count);
    unsigned n = 0, batches = 0;
    for (Stock k = 0; k < STOCK_TYPES; k++)
@@ -197,21 +195,13 @@ unsigned freight_draw(
                 .intensity = 1,
                 .radius = 1.6f * sizes[k].x};
 
-         ids[n] = c->id;
-         // Relay picking uses yaw and tilt. Align round stock with its axle.
-         bool round = k == DRUM || k == REEL;
-         boxes[n++] = (fw_instance_t){
-             .center = p.origin,
-             .size = sizes[k],
-             .yaw = round ? atan2f(p.y.x, p.y.z) : atan2f(-p.x.z, p.x.x),
-             .tilt = round ? atan2f(hypotf(p.y.x, p.y.z), p.y.y) : atan2f(-p.z.y, p.y.y)};
+         ids[n++] = c->id;
       }
       if (n > first)
-         parts[batches++] = (fw_part_batch_t){.part = s->stock[k], .poses = poses + first, .count = n - first};
+         parts[batches++] = (fw_part_batch_t){
+             .part = s->stock[k], .poses = poses + first, .count = n - first, .entities = ids + first,
+             .geometry = {.mobility = FW_GEOMETRY_MOVABLE, .enable = FW_GEOMETRY_PICK}};
    }
-   *pick = fw_rigid_boxes(boxes, n);
-   pick->flags = FW_RIGID_PICK;
-   pick->entities = ids;
    return batches;
 }
 

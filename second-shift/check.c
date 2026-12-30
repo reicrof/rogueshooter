@@ -1613,6 +1613,10 @@ static void grain_check(fw_game_t *g, fw_frame_info_t info)
       press(SDL_SCANCODE_F1);
       press(SDL_SCANCODE_G);
    }
+   // Local shadows fade in over 100 ms of presentation time after the shed
+   // loads, even with a frozen simulation. Settle them before the baseline.
+   if (frame == 3)
+      SDL_Delay(120);
    if (frame < 4)
       return;
    uint64_t image = readback(g->renderer, info, NULL);

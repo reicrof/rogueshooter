@@ -36,15 +36,25 @@ typedef enum
 
 typedef struct
 {
+   fw_game_t *game;
    fw_audio_t *mixer;
+   const fw_physics_t *bound_world;
    const fw_audio_clip_t *clips[FX_COUNT][3];
    unsigned next[FX_COUNT];
-   fw_audio_playback_t voices[8];
+   bool hrtf, equip_pending;
+   unsigned failed_emissions;
    // Optional fixed-frame recorder. Gameplay never depends on the wall clock.
    void (*record)(const char *path, unsigned slot, float gain);
 } SoundBank;
 
-bool sound_init(SoundBank *bank, fw_audio_t *audio);
+fw_effect_catalog_t sound_catalog(void);
+bool sound_init(SoundBank *bank, fw_game_t *game);
+bool sound_bind(SoundBank *bank, const fw_physics_t *world, const fw_acoustics_t *rooms);
+void sound_unbind(SoundBank *bank, const fw_physics_t *world);
+void sound_play_at(SoundBank *bank, Cue cue, float gain, fw_vec3_t position);
 void sound_play(SoundBank *bank, Cue cue, float gain);
+void sound_explosion(SoundBank *bank, fw_vec3_t position, float scale, bool repeat);
+void sound_impact(SoundBank *bank, fw_vec3_t position, fw_vec3_t normal);
+void sound_muzzle(SoundBank *bank, fw_vec3_t position);
 Cue shot_cue(const Loadout *k, const wk_result_t *result);
 void mechanism_tick(SoundBank *bank, const Loadout *kit, uint64_t tick);

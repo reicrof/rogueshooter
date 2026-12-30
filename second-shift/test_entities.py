@@ -13,6 +13,10 @@ def check(catalog, maps):
         group, label, name, *fields = row.split("\t")
         if group in {"Geometry", "Lighting"}:
             continue
+        # Typed engine presets (for example surface layers) have no legacy
+        # marker discriminator. This check covers the game's named markers.
+        if fields and fields[0].startswith("@component="):
+            continue
         keys = [field.split(":")[0] for field in fields]
         assert len(keys) == len(set(keys)), label
         if name != "-":

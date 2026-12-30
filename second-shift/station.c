@@ -81,14 +81,19 @@ static void restored(fw_game_t *g, void *root)
    (void)root;
    Station *s = g->state;
    Habitat *h = s->habitat;
+   h->level = g->level;
    h->freight.items = fw_world_resolve(g->level, h->freight.records);
    h->animals = fw_world_resolve(g->level, h->animal_records);
    clear_effects(h);
+   sound_bind(&s->sounds, s->shift.relay.encounter->world, &h->acoustics);
 }
 
 static bool populate(Habitat *h, RelayEncounter *e, const CargoSave *saved)
 {
    clear_effects(h);
+   fw_effects_clear(h->level);
+   fw_particles_clear(h->level);
+   fw_decals_clear(h->level);
    const Roost *roosts = h->roosts;
    for (unsigned i = 0; i < ROOSTS; i++)
    {
@@ -129,6 +134,8 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
       return false;
    RelayEncounter *e = map->data;
    Habitat *h = map->host = fw_alloc_push_struct(map->storage, Habitat);
+   h->level = map->level;
+   h->sounds = &((Station *)g->state)->sounds;
    if (!read_scenery(h, map->asset))
    {
       fw_log(FW_LOG_ERROR, "station", "Invalid district, service or enemy markers");
@@ -136,6 +143,11 @@ static bool prepare(const fw_game_t *g, fw_game_map_t *map)
    }
    h->animals = fw_world_array(map->level, Minion, ROOSTS);
    h->animal_records = fw_world_ref(map->level, h->animals);
+   if (!fw_decals_create(map->level, 768, &e->run.time.game_ticks) ||
+       !fw_particles_create(map->level, (fw_particle_limits_t){.particles = 2048, .bursts = 128},
+                            &e->run.time.game_ticks))
+      return false;
+   atmosphere_prepare(h, e);
    // Include the visible trim at the Turbine Hall roost in the debris scene.
    fw_map_collider_t panel = {
        .next = fw_map_colliders(map->asset),
@@ -159,6 +171,8 @@ static void activate(fw_game_t *g, const fw_game_map_t *map)
    s->habitat = map->host;
    s->shift.scenery = s->habitat->scenery;
    s->selection = s->shift.scenery.district;
+   if (!sound_bind(&s->sounds, s->shift.relay.encounter->world, &s->habitat->acoustics))
+      fw_log(FW_LOG_WARNING, "sound", "Cannot bind map acoustics: %s", fw_audio_error());
    if (!strcmp(s->shift.relay.encounter->level.start->name, "Test shed"))
       workshop_setup(g);
 }
@@ -167,7 +181,10 @@ static void release(fw_game_map_t *map)
 {
    Habitat *h = map->host;
    if (h)
+   {
+      sound_unbind(h->sounds, ((RelayEncounter *)map->data)->world);
       fw_debris_destroy(h->physics);
+   }
    relay_module.maps->release(map);
 }
 
@@ -178,8 +195,11 @@ static bool start(fw_game_t *g)
    if (!shift_module().init(g) || !arsenal_init(g) || !freight_load(g) ||
        !backdrop_init(&s->menu.backdrop, g->renderer))
       return false;
-   if (!sound_init(&s->sounds, s->shift.relay.audio))
+   if (!sound_init(&s->sounds, g) ||
+       !sound_bind(&s->sounds, s->shift.relay.encounter->world, &s->habitat->acoustics))
       fw_log(FW_LOG_WARNING, "station", "Sound bank unavailable: %s", fw_audio_error());
+   if (!fw_renderer_load_decal_atlas(g->renderer, "assets/effects/impacts.png", 4, 3))
+      return false;
    for (unsigned i = 0; i < MINION_TYPES; i++)
    {
       char path[96];
@@ -331,23 +351,21 @@ static void update(fw_game_t *g, bool paused)
 
    Habitat *h = s->habitat;
    // Release before this tick's physics so even the first hit frame shows separation.
-   float gain = 0;
    for (unsigned i = 0; i < ROOSTS; i++)
    {
       const Minion *b = &h->animals[i];
       if (!b->struck || b->released)
          continue;
       burst(s, i);
-      // One voice for simultaneous kills. Fade beyond eight metres.
-      fw_vec3_t offset = fw_sub(b->feet, fw_game_play_view(g, 1).camera.eye);
-      gain = fmaxf(gain, .52f * 8 / fmaxf(8, sqrtf(fw_dot(offset, offset))));
+      sound_play_at(&s->sounds, FX_BURST, .52f, minion_center(b));
    }
-   if (gain > 0)
-      sound_play(&s->sounds, FX_BURST, gain);
 
    _Static_assert(GIB_HZ % FW_TICK_RATE == 0, "whole physics substeps required");
    for (unsigned i = 0; i < GIB_HZ / FW_TICK_RATE; i++)
+   {
       fragments_step(h->physics, fw_physics_gravity(relay->encounter->world), h->effects, ROOSTS);
+      spray_marks(g);
+   }
 
    pursuit_step(g);
    if (r->health < health)
@@ -432,7 +450,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
    shift_module().build_scene(ctx, scene);
    uint64_t tick = s->shift.relay.encounter->run.time.game_ticks;
    fw_model_batch_t *models = fw_alloc_push_struct_array(ctx->frame, fw_model_batch_t, ROOSTS);
-   fw_rigid_batch_t *rigid = fw_alloc_push_struct_array(ctx->frame, fw_rigid_batch_t, scene->rigid_count + ROOSTS + 1);
+   fw_rigid_batch_t *rigid = fw_alloc_push_struct_array(ctx->frame, fw_rigid_batch_t, scene->rigid_count + ROOSTS);
    memcpy(rigid, scene->rigid, sizeof(*rigid) * scene->rigid_count);
    scene->rigid = rigid;
    scene->models = models;
@@ -527,9 +545,17 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       pick->entities = &b->id;
    }
    if (s->habitat->freight.count || ctx->editor_map)
-      count += freight_draw(ctx, parts + count, &rigid[scene->rigid_count++], scene, lights);
+      count += freight_draw(ctx, parts + count, scene, lights);
    scene->parts = (fw_parts_t){parts, count};
    arsenal_world(ctx, scene);
+   atmosphere_draw(ctx, scene);
+}
+
+static void shutdown(fw_game_t *g)
+{
+   Station *s = g->state;
+   sound_unbind(&s->sounds, s->sounds.bound_world);
+   shift_module().shutdown(g);
 }
 
 static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *scene, fw_frame_overlay_t *out)
@@ -585,7 +611,13 @@ fw_game_config_t station_config(const char *map)
    static const char *const parts[] = {STATION_PARTS NULL};
    static const char *const models[] = {STATION_MODELS NULL};
    fw_game_config_t config = shift_config();
-   config.preload = (fw_preload_t){.map = map, .parts = parts, .models = models};
+   static const unsigned local_buses[] = {8};
+   config.effects = sound_catalog();
+   config.extra_audio_buses = local_buses;
+   config.extra_audio_bus_count = 1;
+   config.preload = (fw_preload_t){.map = map, .parts = parts, .models = models,
+       .pipelines = FW_PIPELINE_DECALS | FW_PIPELINE_PARTICLES | FW_PIPELINE_LOCAL_SHADOWS |
+                    FW_PIPELINE_VOLUME_UNIFORM | FW_PIPELINE_VOLUME_PLUME | FW_PIPELINE_VOLUME_UPSAMPLE};
    return config;
 }
 
@@ -600,6 +632,7 @@ fw_game_module_t station_module(void)
    m.maps = &maps;
    m.checkpoint_restored = restored;
    m.init = start;
+   m.shutdown = shutdown;
    m.event = event;
    m.fixed_update = update;
    m.build_scene = draw;

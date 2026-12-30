@@ -22,6 +22,8 @@ typedef struct Relay
    fw_map_draw_t drawing;
    fw_ui_canvas_t hud;
    fw_audio_t *audio;
+   unsigned audio_bus;
+   bool owns_audio;
    const fw_audio_clip_t *pulse, *confirm;
    uint64_t seed;
    bool menu;

@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #define FW_PBR
 #include "lighting.glsl"
+#include "print_light.glsl"
 
 // Same material and varying layout as the engine's non-probe part pipeline.
 // Albedo is linear. Art direction below works in display values.
@@ -49,6 +50,7 @@ void main() {
     float visibility = env.sunlight.w > 0. ? sunlightAt(env.eye-eyeDelta) : 1.;
     bool emit;
     vec3 color=shiftPaint(base,N,V,visibility,tex,emit);
+    if (!emit) color *= mix(.48,1.,printOutdoor(env.eye-eyeDelta,N));
     // Paper UVs move with the geometry, including the train and Inspectors.
     color+=surfaceGrain(tex,depth,printSettings(env.atmosphereTint.z))*(emit ? .35 : 1.);
     pixel=vec4(color,emit ? -depth : depth);

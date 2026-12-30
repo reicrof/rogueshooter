@@ -30,5 +30,9 @@ vec4 pigment(float highlight,float depth){
         c=mix(c,vec3(.105,.06,.118),decay*(emit?.97:.41));
         if(decay>.6)emit=false;
     }
+    if (!emit) {
+        vec3 world=env.eye-eyeDelta;
+        c=c*mix(.48,1.,printOutdoor(world,n))+printLamps(base,world,n,v);
+    }
     return vec4(c,(emit?-1.:1.)*depth);
 }

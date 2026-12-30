@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #define FW_PBR
 #include "lighting.glsl"
+#include "print_light.glsl"
 #include "stock.glsl"
 layout(set=2,binding=0) uniform sampler2D baseMap;
 layout(location=0) in vec2 tex;
