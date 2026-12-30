@@ -184,6 +184,9 @@ typedef struct
 
 fw_game_config_t station_config(const char *map);
 fw_game_module_t station_module(void);
+bool station_network_sample(const fw_game_t *game, fw_game_network_sample_t *out);
+struct fw_snapshot_writer_t;
+bool station_network_snapshot(const fw_game_t *game, struct fw_snapshot_writer_t *writer);
 void atmosphere_prepare(Habitat *habitat, const RelayEncounter *encounter);
 void atmosphere_draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene);
 void impact_mark(fw_game_t *game, const fw_scene_hit_t *hit, unsigned sprite, float radius);

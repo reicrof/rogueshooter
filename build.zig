@@ -178,6 +178,11 @@ fn stationData(r: Runtime, m: *Build.Module, common: *Build.Module) void {
     const fx = world_build.translate(b, b.path(shift ++ "/sound_defs.h"), r.p.target, r.p.optimize);
     fx.addIncludePath(r.p.fw.artifact("fieldwork").getEmittedIncludeTree());
     m.addIncludePath(world_build.effects(b, r.p.fw.path("tools"), fx));
+    const wire = world_build.translate(b, b.path(shift ++ "/network_state.h"), r.p.target, r.p.optimize);
+    wire.addIncludePath(r.p.fw.artifact("fieldwork").getEmittedIncludeTree());
+    wire.addIncludePath(b.path(kit));
+    wire.addIncludePath(b.path(shift));
+    m.addIncludePath(world_build.snapshots(b, r.p.fw.path("tools"), wire, "RogueState,RelayRoom,RogueWarden,RogueMinion,RogueBurst,Gib,Cargo"));
     const atlas = b.addSystemCommand(&.{ "python3", "second-shift/art/effect_atlas.py" });
     atlas.addFileInput(b.path("second-shift/art/effect_atlas.py"));
     r.put(atlas.addOutputFileArg("impacts.png"), "assets/effects/impacts.png");
@@ -223,7 +228,7 @@ pub fn build(b: *Build) void {
     const game = p.module(&.{"second-shift/station.c"});
     stationData(r, game, common);
     const gameplay = b.addLibrary(.{ .name = "gameplay", .root_module = common });
-    game.addCSourceFiles(.{ .files = &.{ "second-shift/menu.c", "second-shift/backdrop.c", "second-shift/workshop.c", "second-shift/arsenal.c", "second-shift/sound.c", "second-shift/atmosphere.c", "second-shift/hands.c", "second-shift/handling.c", "second-shift/pursuit.c", "second-shift/freight.c", "second-shift/ragwing.c", "second-shift/fragments.c", "second-shift/burrlings/gibs.c" }, .flags = flags });
+    game.addCSourceFiles(.{ .files = &.{ "second-shift/menu.c", "second-shift/network.c", "second-shift/backdrop.c", "second-shift/workshop.c", "second-shift/arsenal.c", "second-shift/sound.c", "second-shift/atmosphere.c", "second-shift/hands.c", "second-shift/handling.c", "second-shift/pursuit.c", "second-shift/freight.c", "second-shift/ragwing.c", "second-shift/fragments.c", "second-shift/burrlings/gibs.c" }, .flags = flags });
     for ([_][]const u8{ "courier", "frontier" }) |extra| {
         const file = b.fmt("second-shift/{s}.c", .{extra});
         if (present(b, file)) game.addCSourceFile(.{ .file = b.path(file), .flags = flags });
@@ -265,6 +270,8 @@ pub fn build(b: *Build) void {
     const menu = b.step("test-menu", "Check title and menu navigation");
     _ = r.command(menu, test_app, checks, &.{"--menu"}, true);
     tests.dependOn(menu);
+    const snapshot = b.step("test-network-snapshot", "Check complete offline network snapshots and the F11 panel");
+    _ = r.command(snapshot, test_app, checks, &.{"--network-snapshot"}, true);
 
     const all = b.step("all", "Build Rogue Shooter, tools, studies and checks");
     all.dependOn(build_game);

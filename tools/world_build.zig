@@ -37,3 +37,17 @@ pub fn generate(b: *Build, tools: Path, t: *Build.Step.TranslateC, root: []const
     const header = generate_c.addOutputFileArg("fieldwork_world.h");
     return .{ .include = header.dirname(), .report = generate_c.addOutputFileArg("world.schema") };
 }
+
+// Canonical field writers usable by game modules without linking the engine.
+// Multiple comma-separated root typedefs produce one writer per record type.
+pub fn snapshots(b: *Build, tools: Path, t: *Build.Step.TranslateC, roots: []const u8) Path {
+    const m = generator(b, tools.path(b, "zig/world_generate.zig"), t);
+    const opts = b.addOptions();
+    opts.addOption([]const u8, "root", roots);
+    m.addOptions("options", opts);
+    const scan = b.addRunArtifact(b.addExecutable(.{ .name = "fieldwork-snapshots", .root_module = m }));
+    const emit = b.addSystemCommand(&.{ "python3", "-B" });
+    emit.addFileArg(tools.path(b, "snapshot_codegen.py"));
+    emit.addFileArg(scan.captureStdOut(.{}));
+    return emit.addOutputFileArg("fieldwork_snapshots.h").dirname();
+}

@@ -627,6 +627,7 @@ fw_game_module_t station_module(void)
    static const fw_game_timeline_ops_t timeline = {.name = live_name, .bounds = live_bounds};
    fw_game_module_t m = shift_module();
    m.timeline = &timeline;
+   m.network_sample = station_network_sample;
    m.editor_groups = "Relay Freight Station";
    m.state_size = sizeof(Station);
    m.maps = &maps;

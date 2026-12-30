@@ -1,4 +1,5 @@
 #include "station.h"
+#include <fieldwork/snapshot.h>
 #include "readback.h"
 #include <string.h>
 
@@ -147,6 +148,14 @@ static void press(SDL_Scancode code)
 {
    key(code, true);
    key(code, false);
+}
+
+static void check_network_available(fw_game_t *g)
+{
+   fw_alloc_tmp_t scratch = fw_alloc_tmp_begin(g->frame);
+   fw_game_network_sample_t sample;
+   CHECK(station_network_sample(g, &sample) && sample.bytes && sample.messages);
+   fw_alloc_tmp_end(&scratch);
 }
 
 static void walk_and_shoot(fw_game_t *g, float dx, float dz, bool walk)
@@ -402,6 +411,7 @@ static bool record_colliders(fw_game_t *g)
 
 static void impact_frame(fw_game_t *g, fw_frame_info_t info)
 {
+   check_network_available(g);
    Run *test = g->state;
    RelayRun *r = &test->station.shift.relay.encounter->run;
    bool opening = test->frame < OPENING;
@@ -1525,6 +1535,86 @@ static void point_slider(const Station *s, Uint32 type, float x, float y)
    CHECK(SDL_PushEvent(&ev));
 }
 
+typedef struct SnapshotProbe
+{
+   uint64_t hash, bytes;
+   unsigned packets;
+   bool last;
+} SnapshotProbe;
+static bool snapshot_packet(void *context, const void *data, size_t size)
+{
+   SnapshotProbe *p = context;
+   const uint8_t *bytes = data;
+   CHECK(!p->last && size >= 16 && size <= 1024 && bytes[0] == 'F' && bytes[1] == 'S');
+   for (size_t i = 0; i < size; ++i) p->hash = (p->hash ^ bytes[i]) * UINT64_C(1099511628211);
+   p->last = bytes[3];
+   p->bytes += size + 17;
+   ++p->packets;
+   return true;
+}
+static SnapshotProbe snapshot_probe(fw_game_t *g)
+{
+   fw_alloc_tmp_t scratch = fw_alloc_tmp_begin(g->frame);
+   SnapshotProbe p = {.hash = UINT64_C(14695981039346656037)};
+   fw_snapshot_writer_t w;
+   fw_snapshot_begin(&w, fw_game_completed_ticks(g));
+   w.observe = snapshot_packet;
+   w.context = &p;
+   fw_game_network_sample_t out;
+   CHECK(station_network_snapshot(g, &w) && fw_snapshot_finish(&w, &out));
+   CHECK(p.last && p.packets == out.messages && p.bytes == out.bytes);
+   fw_alloc_tmp_end(&scratch);
+   return p;
+}
+static void snapshot_check(fw_game_t *g)
+{
+   Station *s = g->state;
+   Station before = *s;
+   SnapshotProbe a = snapshot_probe(g), b = snapshot_probe(g);
+   CHECK(a.hash == b.hash && a.bytes == b.bytes && a.bytes > 1000);
+   CHECK(!memcmp(&before, s, sizeof before));
+   s->arsenal.kit.weapons[0].ammo++;
+   SnapshotProbe inventory = snapshot_probe(g);
+   CHECK(inventory.hash != a.hash && inventory.bytes == a.bytes);
+   --s->arsenal.kit.weapons[0].ammo;
+   int health = s->shift.relay.encounter->run.health;
+   s->shift.relay.encounter->run.health--;
+   CHECK(snapshot_probe(g).hash != a.hash);
+   s->shift.relay.encounter->run.health = health;
+   FragmentBurst *effect = s->habitat->effects;
+   FragmentBurst previous = *effect;
+   // Physics fragments use -INFINITY to mean there is no artificial floor.
+   *effect = (FragmentBurst){.active = true, .visual = {.count = 1, .ground = -INFINITY}};
+   SnapshotProbe particles = snapshot_probe(g);
+   CHECK(particles.bytes > a.bytes);
+   CHECK(effect->visual.ground == -INFINITY); // Sampling never normalizes live state.
+   effect->visual.ground = 0;
+   SnapshotProbe floor = snapshot_probe(g);
+   CHECK(floor.bytes == particles.bytes && floor.hash != particles.hash);
+   effect->visual.ground = -INFINITY;
+   CHECK(snapshot_probe(g).hash == particles.hash);
+   *effect = previous;
+   CHECK(snapshot_probe(g).hash == a.hash);
+   printf("PASS  Full offline snapshot: %llu bytes, %u messages; inventory, health, effects and read-only sampling\n",
+          (unsigned long long)a.bytes, a.packets);
+}
+
+static void snapshot_menu_check(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   switch (test->frame++)
+   {
+      case 0: CHECK(fw_game_tap_key(g, FW_KEY_F11)); break;
+      case 1: fw_renderer_capture_next(g->renderer, true); break;
+      case 2:
+         snapshot_check(g);
+         CHECK(readback(g->renderer, info, SDL_getenv("FW_SNAPSHOT_CAPTURE")));
+         puts("PASS  F11 full-snapshot panel presented offscreen");
+         fw_game_exit(g, 0);
+         break;
+   }
+}
+
 static void menu_check(fw_game_t *g, fw_frame_info_t info)
 {
    (void)info;
@@ -1538,6 +1628,7 @@ static void menu_check(fw_game_t *g, fw_frame_info_t info)
    switch (frame)
    {
       case 18:
+         snapshot_check(g);
          CHECK(m->title && m->page == HOME && !r->encounter->run.time.game_ticks);
          if (SDL_getenv("SHIFT_MENU_PREVIEW"))
             SDL_Delay(2400);
@@ -2453,6 +2544,15 @@ int main(int argc, char **argv)
       cfg.height = cfg.width * 9 / 16;
       m.camera = relay_camera;
       m.presented = freight_check;
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--network-snapshot"))
+   {
+      cfg.width = 1280;
+      cfg.height = 720;
+      m.init = menu_title;
+      m.camera = relay_camera;
+      m.overlay = station_module().overlay;
+      m.presented = snapshot_menu_check;
    }
    else if (argc > 1 && !strcmp(argv[1], "--menu"))
    {
