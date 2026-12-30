@@ -625,7 +625,7 @@ int main(int argc, char **argv)
    Launch options = {.relay = {.seed = 1219, .map_path = SHIFT_MAP}, .mode = mode};
    options.first_only = argc > 2 && !strcmp(argv[2], "--first-only");
    fw_game_config_t cfg = shift_config();
-   cfg.title = "Second Shift   /   Burrlings";
+   cfg.title = "Rogue Shooter   /   Burrlings";
    cfg.fixed_frame = cfg.immediate_present = mode != LIVE;
    cfg.input.file = NULL;
    cfg.resizable = mode == LIVE;

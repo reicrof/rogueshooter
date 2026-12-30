@@ -2,7 +2,7 @@
 #include <string.h>
 
 const char *const weapon_names[SLOTS] =
-    {"forge", "shotgun", "lever", "revolver", "sidearm", "patrol", "melee", "throwable"};
+    {"forge", "shotgun", "lever", "revolver", "Courier", "patrol", "melee", "throwable", "Frontier"};
 
 static float stat(const wk_result_t *v, const char *name, float fallback)
 {
@@ -10,12 +10,57 @@ static float stat(const wk_result_t *v, const char *name, float fallback)
    return wk_stat(v, name, &value) ? value : fallback;
 }
 
-unsigned weapon_capacity(const wk_state_t *gun)
+static unsigned capacity(const wk_state_t *gun)
 {
    wk_result_t v;
    if (!wk_resolve(gun, &v))
       return 0;
    return stat(&v, "rounds", stat(&v, "shells", !strcmp(wk_action(&v), "throw") ? 3 : 0));
+}
+
+unsigned weapon_capacity(const Loadout *k, Slot slot)
+{
+   return stepped(slot) ? frame_spec(slot, weapon_build(k, slot)).rounds : capacity(&k->weapons[slot].gun);
+}
+
+static void cycle_fitting(Loadout *k)
+{
+   for (unsigned i = 0; i < 3; i++)
+   {
+      k->axis = (k->axis + 1) % 3;
+      if (frame_next(k->slot, weapon_build(k, k->slot), k->axis))
+         break;
+   }
+}
+
+bool frame_set(Loadout *k, unsigned stage, unsigned fitted)
+{
+   Slot slot = k->slot;
+   if (!stepped(slot) || k->impact || k->reload_ticks || stage >= frame_count(slot) ||
+       (fitted & ~frame_max(slot, stage)))
+      return false;
+   // Capacity upgrades must form a prefix so one rank always names one mesh.
+   if ((fitted & CYLINDER_BITS) != cylinder_fittings(cylinder_rank((WeaponBuild){stage, fitted})))
+      return false;
+   unsigned before = weapon_capacity(k, slot);
+   WeaponBuild *c = slot == FRONTIER ? &k->frontier : &k->courier;
+   bool swap = c->stage != stage;
+   *c = (WeaponBuild){stage, fitted};
+   Weapon *w = &k->weapons[slot];
+   unsigned after = weapon_capacity(k, slot);
+   if (swap)
+   {
+      w->gun.action_ticks = 0;
+      w->ammo = after;
+      k->axis = 0;
+   }
+   else if (after > before)
+      w->ammo += after - before;
+   else if (w->ammo > after)
+      w->ammo = after;
+   if (!frame_next(slot, *c, k->axis))
+      cycle_fitting(k);
+   return true;
 }
 
 bool arsenal_reset(Arsenal *a)
@@ -26,9 +71,9 @@ bool arsenal_reset(Arsenal *a)
    {
       wk_levels_t ranks = i == FORGE ? (wk_levels_t){{2, 2, 3, 2}} : (wk_levels_t){0};
       Weapon *w = &k->weapons[i];
-      if (!wk_equip(&w->gun, weapon_names[i], ranks))
+      if (!stepped(i) && !wk_equip(&w->gun, weapon_names[i], ranks))
          return false;
-      w->ammo = weapon_capacity(&w->gun);
+      w->ammo = weapon_capacity(k, i);
    }
    return true;
 }
@@ -37,17 +82,31 @@ bool arsenal_init(fw_game_t *g)
 {
    Station *s = g->state;
    Arsenal *a = &s->arsenal;
-   if (!arsenal_reset(a))
+   if (!arsenal_reset(a) || !courier_bind(a->courier, g->renderer) || !frontier_bind(a->frontier, g->renderer))
       return false;
    for (unsigned i = 0; i < SLOTS; i++)
    {
+      if (stepped(i))
+         continue;
       uint32_t id = a->kit.weapons[i].gun.recipe;
       const fw_part_library_t *lib = fw_renderer_load_parts(g->renderer, wk_library(id));
       if (!wk_bind(&a->art[i], id, lib))
          return false;
    }
    const fw_part_library_t *hands = fw_renderer_load_parts(g->renderer, "assets/gloves.glb");
-   static const char *const names[HAND_PARTS] = {"Grip", "Cradle", "Sleeve", "Upper", "Load", "Carrier", "Flash"};
+   static const char *const names[HAND_PARTS] = {
+       "Grip",
+       "Cradle",
+       "Sleeve",
+       "Upper",
+       "Load",
+       "Carrier",
+       "Flash",
+       "CourierGrip",
+       "CourierSupport",
+       "CourierSleeve",
+       "PilgrimGrip",
+       "OutriderGrip"};
    if (!hands)
       return false;
    for (unsigned i = 0; i < HAND_PARTS; i++)
@@ -58,7 +117,21 @@ bool arsenal_init(fw_game_t *g)
    a->fist = fw_part_weight(a->hands[GRIP], "Fist");
    a->release = fw_part_weight(a->hands[CRADLE], "Open");
    a->pinch = fw_part_weight(a->hands[CRADLE], "Pinch");
-   return a->open >= 0 && a->pull >= 0 && a->fist >= 0 && a->release >= 0 && a->pinch >= 0;
+   a->squeeze = fw_part_weight(a->hands[COURIER_GRIP], "Pull");
+   a->clear = fw_part_weight(a->hands[COURIER_GRIP], "Clear");
+   a->lift = fw_part_weight(a->hands[COURIER_GRIP], "Lift");
+   a->deep = fw_part_weight(a->hands[COURIER_GRIP], "Deep");
+   a->brace = fw_part_weight(a->hands[COURIER_SUPPORT], "Brace");
+   a->reach = fw_part_weight(a->hands[COURIER_SUPPORT], "Open");
+   a->clasp = fw_part_weight(a->hands[COURIER_SUPPORT], "Pinch");
+   a->cock = fw_part_weight(a->hands[PILGRIM_GRIP], "Cock");
+   for (unsigned j = PILGRIM_GRIP; j <= OUTRIDER_GRIP; ++j)
+      if (fw_part_weight(a->hands[j], "Pull") != a->squeeze || fw_part_weight(a->hands[j], "Clear") != a->clear ||
+          fw_part_weight(a->hands[j], "Lift") != a->lift)
+         return false;
+   return a->cock >= 0 && a->squeeze >= 0 && a->clear >= 0 && a->lift >= 0 && a->deep >= 0 && a->brace >= 0 &&
+          a->reach >= 0 && a->clasp >= 0 && a->open >= 0 && a->pull >= 0 && a->fist >= 0 && a->release >= 0 &&
+          a->pinch >= 0;
 }
 
 void arsenal_select(Loadout *k, Slot slot, uint64_t tick)
@@ -70,20 +143,25 @@ void arsenal_select(Loadout *k, Slot slot, uint64_t tick)
    {
       k->stowed = k->slot;
       k->stowed_reload = k->reload_ticks ? (float)(tick - k->reload) / k->reload_ticks : 0;
+      if (k->reload_ticks && k->feed == GATE)
+         k->stowed_reload = frontier_feed_phase(tick - k->reload, k->reload_ticks);
       k->draw = tick + 1;
    }
+   k->inspecting = false;
    k->slot = slot;
    k->axis = 0;
+   if (stepped(slot) && !frame_next(slot, weapon_build(k, slot), 0))
+      cycle_fitting(k);
    k->reload_ticks = 0;
    k->ready = tick + 12;
 }
 
 static bool tune(Weapon *w, wk_levels_t levels, uint64_t tick)
 {
-   unsigned before = weapon_capacity(&w->gun);
+   unsigned before = capacity(&w->gun);
    if (!wk_retarget(&w->gun, levels, tick))
       return false;
-   unsigned cap = weapon_capacity(&w->gun);
+   unsigned cap = capacity(&w->gun);
    if (cap > before)
       w->ammo += cap - before;
    if (w->ammo > cap)
@@ -93,13 +171,30 @@ static bool tune(Weapon *w, wk_levels_t levels, uint64_t tick)
 
 bool arsenal_tune(Loadout *k, wk_levels_t levels, uint64_t tick)
 {
-   return !k->impact && !k->reload_ticks && tune(&k->weapons[k->slot], levels, tick);
+   return !stepped(k->slot) && !k->impact && !k->reload_ticks && tune(&k->weapons[k->slot], levels, tick);
 }
 
 static void reload(Loadout *k, uint64_t tick)
 {
    Weapon *w = &k->weapons[k->slot];
-   if (k->reload_ticks || k->impact || w->ammo >= weapon_capacity(&w->gun))
+   if (k->reload_ticks || k->impact)
+      return;
+   if (stepped(k->slot))
+   {
+      WeaponBuild build = weapon_build(k, k->slot);
+      FrameSpec c = frame_spec(k->slot, build);
+      if (w->ammo >= c.rounds && !frame_ready(k->slot, build))
+         return;
+      k->inspecting = false;
+      k->feed = k->slot == SIDEARM ? BOX : build.stage == OUTRIDER ? GATE : CYLINDER;
+      k->reload = tick;
+      k->reload_ticks = c.reload;
+      if (k->feed == GATE)
+         k->reload_ticks += GATE_FEED * (c.rounds - w->ammo);
+      k->ready = tick + k->reload_ticks;
+      return;
+   }
+   if (w->ammo >= capacity(&w->gun))
       return;
    wk_pose_t pose;
    wk_result_t result;
@@ -123,8 +218,34 @@ void arsenal_event(fw_game_t *g, const fw_game_event_t *ev)
       reload(k, tick);
    else if (ev->action >= 0)
       return;
-   else if (ev->key >= FW_KEY_1 && ev->key <= FW_KEY_8)
+   else if (ev->key >= FW_KEY_1 && ev->key <= FW_KEY_9)
       arsenal_select(k, ev->key - FW_KEY_1, tick);
+   else if (stepped(k->slot))
+   {
+      WeaponBuild build = weapon_build(k, k->slot);
+      if (ev->key == FW_KEY_I && !k->reload_ticks)
+      {
+         k->inspecting = !k->inspecting;
+         if (k->inspecting)
+            k->inspection_start = tick;
+      }
+      if (ev->key == FW_KEY_T)
+         cycle_fitting(k);
+      if (ev->key == FW_KEY_Y)
+      {
+         unsigned bit = frame_next(k->slot, build, k->axis);
+         if (bit && (s->lab.active || k->salvage || s->shift.tickets) && frame_set(k, build.stage, build.fitted | bit))
+         {
+            sound_play(&s->sounds, FX_CATCH, .32f);
+            if (s->lab.active)
+               return;
+            if (k->salvage)
+               --k->salvage;
+            else
+               --s->shift.tickets;
+         }
+      }
+   }
    else if (ev->key == FW_KEY_T)
       k->axis = wk_axis(w->gun.recipe, k->axis + 1) ? k->axis + 1 : 0;
    else if (ev->key == FW_KEY_Y && s->shift.tickets)
@@ -150,6 +271,9 @@ static bool hit(Station *s, fw_entity_id_t id, int damage, fw_vec3_t direction, 
       if (b->struck || b->released)
          return false;
       b->struck = tick;
+      // Salvage is specific to this line. Inspector tickets retain their other uses.
+      if (!s->lab.active)
+         ++s->arsenal.kit.salvage;
       b->impact = fw_scale(direction, e->run.upgrade == OVERCHARGE ? 2.2f : 1.23f);
       b->impact.y = fmaxf(-.35f, b->impact.y) + .72f;
       fw_entity_request_destroy(e->entities, id);
@@ -275,7 +399,9 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
    Station *s = g->state;
    Loadout *k = &s->arsenal.kit;
    RelayEncounter *e = s->shift.relay.encounter;
-   float power = stat(v, "damage", 22);
+   bool discrete = stepped(k->slot);
+   FrameSpec spec = frame_spec(k->slot, weapon_build(k, k->slot));
+   float power = discrete ? 22 * spec.damage : stat(v, "damage", 22);
    if (k->slot == MELEE)
    {
       fw_entity_ref_t ref = fw_entity_lookup(g->entities, center);
@@ -301,14 +427,15 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
          sound_play(&s->sounds, FX_FLESH, .59f);
       return contact;
    }
-   unsigned pellets = stat(v, "pellets", strstr(wk_form(v), "shotgun") || !strcmp(wk_form(v), "double_barrel") ? 6 : 1);
+   unsigned pellets =
+       discrete ? 1 : stat(v, "pellets", strstr(wk_form(v), "shotgun") || !strcmp(wk_form(v), "double_barrel") ? 6 : 1);
    bool struck = false;
    bool target_plate = false;
    const Cargo *stock = NULL;
    for (unsigned i = 0; i < pellets; i++)
    {
       fw_entity_id_t target = center;
-      float spread = stat(v, "spread", 3);
+      float spread = discrete ? spec.spread : stat(v, "spread", 3);
       fw_vec3_t dir = view.forward;
       if (i || (pellets == 1 && spread > .12f))
       {
@@ -335,7 +462,7 @@ static bool discharge(fw_game_t *g, fw_view_t view, fw_entity_id_t center, const
       }
       if (!target.value)
          target_plate |= workshop_score(g, view.camera.eye, dir);
-      struck |= hit(s, target, pellets > 1 ? 1 : 1 + (int)(power / 42), dir, tick);
+      struck |= hit(s, target, discrete ? (int)spec.damage : pellets > 1 ? 1 : 1 + (int)(power / 42), dir, tick);
    }
    // One impact for the whole volley. A miss into open sky makes no ricochet.
    if (struck)
@@ -372,10 +499,27 @@ void arsenal_tick(fw_game_t *g)
       ranks.rank[i] = 5;
       tune(forge, ranks, tick);
    }
+   if (k->reload_ticks && k->feed == GATE)
+   {
+      // A cartridge already pushed through the gate survives a weapon switch.
+      unsigned elapsed = tick - k->reload;
+      if (elapsed >= GATE_IN + GATE_SEAT && (elapsed - GATE_IN) % GATE_FEED == GATE_SEAT &&
+          w->ammo < weapon_capacity(k, FRONTIER))
+         ++w->ammo;
+   }
    if (k->reload_ticks && tick >= k->reload + k->reload_ticks)
    {
-      w->ammo = weapon_capacity(&w->gun);
       k->reload_ticks = 0;
+      WeaponBuild build = weapon_build(k, k->slot);
+      if (stepped(k->slot) && frame_ready(k->slot, build))
+      {
+         // The old gun has cleared the view. Draw the next rigid assembly.
+         frame_set(k, build.stage + 1, 0);
+         k->draw = tick - 6;
+         k->ready = tick + 8;
+      }
+      else
+         w->ammo = weapon_capacity(k, k->slot);
    }
    mechanism_tick(&s->sounds, k, tick);
    step_charge(g, tick);
@@ -419,20 +563,27 @@ void arsenal_tick(fw_game_t *g)
       return;
    if (k->slot == THROWABLE && k->charge.active)
       return;
-   wk_result_t v;
-   if (!wk_begin(&w->gun, tick, &v))
+   wk_result_t v = {0};
+   if (stepped(k->slot))
+   {
+      k->inspecting = false;
+      // Reuse the shot clock for the trigger and mechanical foley only.
+      w->gun.action_ticks = frame_spec(k->slot, weapon_build(k, k->slot)).cycle;
+      w->gun.action_start = tick;
+   }
+   else if (!wk_begin(&w->gun, tick, &v))
       return;
    if (k->slot != MELEE)
       --w->ammo;
    if (r->upgrade == QUICK_CYCLE)
       w->gun.action_ticks = (w->gun.action_ticks + 1) / 2;
    k->ready = tick + w->gun.action_ticks;
-   s->shift.quiet_use = k->slot >= MELEE;
+   s->shift.quiet_use = hand_weapon(k->slot);
    r->last_shot = tick;
    ++r->shots;
-   Cue report = shot_cue(k->slot, &v);
-   sound_play(&s->sounds, report, k->slot >= MELEE ? .42f : report == FX_AUTO ? .43f : .53f);
-   if (k->slot >= MELEE)
+   Cue report = shot_cue(k, &v);
+   sound_play(&s->sounds, report, hand_weapon(k->slot) ? .42f : report == FX_AUTO ? .43f : .53f);
+   if (hand_weapon(k->slot))
       k->impact = tick + w->gun.action_ticks * 2 / 5;
    else
    {

@@ -370,7 +370,7 @@ fw_game_config_t shift_config(void)
    actions[USE] = (fw_binding_t){"service", "Use station equipment", .key = FW_KEY_E};
    cfg.input.actions = actions;
    cfg.input.count = ACTION_COUNT + 1;
-   cfg.title = "RogueShooter   /   Second Shift";
+   cfg.title = "Rogue Shooter";
    cfg.hdr = &hdr;
    cfg.level_bytes = 96u << 20;
    // Allow simultaneous bursts from all nine roosts plus scenery and overlays.

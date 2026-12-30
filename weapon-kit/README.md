@@ -20,7 +20,7 @@ This C11 preview uses Fieldwork's public mesh API for Forge, Meridian, the shotg
 
 ## Try it
 
-Run the Zig commands from the RogueShooter root. Keep Fieldwork beside it and install Zig 0.16.0 and Python 3. See the [installation guide](INSTALL.md) for build and test options.
+Run the Zig commands from the Rogue Shooter repository root. Keep Fieldwork beside it and install Zig 0.16.0 and Python 3. See the [installation guide](INSTALL.md) for build and test options.
 
 ```sh
 zig build test-weapon-kit
@@ -181,7 +181,7 @@ if (ready && wk_sample(&item, tick, fw_game_alpha(game), &pose))
 ```
 
 - **Simulation.** Embed `wk_state_t` in the existing inventory record in the level world. Use one unpaused tick counter for upgrades, actions and rendering. Use `wk_resolve` for current stats and `wk_begin` for a value snapshot including cooldown. A caller can use `wk_stat(&event, "shells", &value)`. Decide in game code how capacity changes affect current ammo. The preview stores transient state in `game->state` and has no checkpoint support.
-- **Game hooks.** [Second Shift's stock encounter code](../second-shift/relay/encounter.c) owns the original shot timing and hit effects. [The arsenal](../second-shift/arsenal.c) handles equipped weapons and uses the local controller for aiming. Keep one source of truth for each weapon's cooldown.
+- **Game hooks.** [Rogue Shooter's stock encounter code](../second-shift/relay/encounter.c) owns the original shot timing and hit effects. [The arsenal](../second-shift/arsenal.c) handles equipped weapons and uses the local controller for aiming. Keep one source of truth for each weapon's cooldown.
 - **Box rendering.** In `build_scene` use `ctx->alpha` and write `wk_world_batch` into one slot of the game's existing rigid batches. Allocate all batch slots together with `fw_scene_rigid_batches`. In `overlay` use the same sampled pose with the camera transform. These paths borrow frame memory. Repeated scene builds do not advance any timers. Both adapters are draw-only.
 - **Sockets.** `wk_socket(&pose, "muzzle")` returns a node in grip space. Its `base` and `tip` can drive cosmetic effects. Check its `visibility` and transform into the destination space. Use the simulation snapshot and authoritative aim, reach or throw origin for gameplay. Rendering may be interpolated or skipped.
 - **Direct manipulation.** `wk_drive(&item, ranks)` accepts four floats in recipe input order, with zero for unused axes. It applies the interpolated channels immediately. The caller animates the vector. `wk_retarget` can resume ordinary integer upgrades from that pose. The new `fraction` field changes the binary layout of `wk_state_t`. Rebuild consumers and version any serialized state.

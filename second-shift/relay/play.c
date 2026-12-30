@@ -20,7 +20,7 @@ static const fw_binding_t actions[ACTION_COUNT] = {
 fw_game_config_t relay_config(void)
 {
    return (fw_game_config_t){
-       .title = "Second Shift / Stock", .width = 1280, .height = 720, .resizable = true,
+       .title = "Rogue Shooter / Stock", .width = 1280, .height = 720, .resizable = true,
        .threaded_physics = true, .instance_capacity = RELAY_ENTITY_CAPACITY + 8,
        .entity_capacity = RELAY_ENTITY_CAPACITY, .group_capacity = 2, .level_bytes = 32 << 20,
        .input = {.actions = actions, .count = ACTION_COUNT, .file = "relay-bindings.cfg",
@@ -158,7 +158,18 @@ static fw_physics_t *physics(fw_game_t *g)
    return ((Relay *)g->state)->encounter->world;
 }
 
+static const char *relay_entity_name(uint16_t kind)
+{
+   static const char *const names[] = {
+       [RELAY_PILOT] = "Pilot", [RELAY_WARDEN] = "Warden", [RELAY_BULKHEAD] = "Bulkhead",
+       [RELAY_ENTRY_SENSOR] = "Entry sensor", [RELAY_REWARD_SENSOR] = "Reward sensor"};
+   return kind < sizeof(names) / sizeof(*names) ? names[kind] : NULL;
+}
+
+static const fw_game_timeline_ops_t timeline = {.name = relay_entity_name};
+
 const fw_game_module_t relay_module = {
+    .timeline = &timeline,
     .editor_groups = "Relay",
     .editor_catalog = rogue_editor_catalog,
     .state_size = sizeof(Relay),

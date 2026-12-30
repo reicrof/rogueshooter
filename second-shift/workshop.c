@@ -39,6 +39,16 @@ static const char *const maps[] =
     {"Test shed", "Platform 12", "Turbine Hall", "Freight Quay", "Saltworks", "Kiln Row", "Night Mail"};
 static const char *const mods[] =
     {"+1 rank", "-1 rank", "All ranks 5", "Reset ranks", "Overcharge", "Quick cycle", "Stock core"};
+static const char *const fittings[] =
+    {"Fit / next frame", "Remove / previous", "Max Osprey", "Reset Wren", "Overcharge", "Quick cycle", "Stock core"};
+static const char *const frontier_fittings[] = {
+    "Fit / next frame",
+    "Remove / previous",
+    "Max Outrider",
+    "Reset Pilgrim",
+    "Overcharge",
+    "Quick cycle",
+    "Stock core"};
 static const char *const items[] = {"Ticket +1", "Suit -40", "Repair +40", "Full ammo", "Night Call"};
 static const char *const modes[] = {"Watch", "Chase"};
 static const char *const *const choices[] = {opponents, maps, weapon_names, mods, items, modes};
@@ -241,11 +251,19 @@ static bool visit(fw_game_t *g, unsigned map)
    s->shift.notice = NULL;
    s->shift.phone = IDLE_PHONE;
    Loadout *k = &s->arsenal.kit;
-   *k = (Loadout){.slot = old.slot, .axis = old.axis, .core = old.core, .grounded = true};
+   *k = (Loadout){
+       .slot = old.slot,
+       .courier = old.courier,
+       .frontier = old.frontier,
+       .salvage = old.salvage,
+       .axis = old.axis,
+       .core = old.core,
+       .grounded = true};
    for (unsigned i = 0; i < SLOTS; i++)
    {
-      wk_equip(&k->weapons[i].gun, weapon_names[i], old.weapons[i].gun.levels);
-      k->weapons[i].ammo = weapon_capacity(&k->weapons[i].gun);
+      if (!stepped(i))
+         wk_equip(&k->weapons[i].gun, weapon_names[i], old.weapons[i].gun.levels);
+      k->weapons[i].ammo = weapon_capacity(k, i);
    }
    RelayEncounter *e = s->shift.relay.encounter;
    e->run.upgrade = k->core;
@@ -311,6 +329,45 @@ static void apply(fw_game_t *g)
             k->core = r->upgrade;
             return;
          }
+         if (stepped(k->slot))
+         {
+            WeaponBuild c = weapon_build(k, k->slot);
+            if (value == 0 && frame_ready(k->slot, c))
+            {
+               c.stage++;
+               c.fitted = 0;
+            }
+            else if (value == 0)
+               c.fitted |= frame_next(k->slot, c, k->axis);
+            else if (value == 1 && c.fitted)
+            {
+               unsigned remove = c.fitted & FITTING ? FITTING : c.fitted & LONG_BARREL ? LONG_BARREL : 0;
+               if (remove)
+                  c.fitted &= ~remove;
+               else
+                  c.fitted = cylinder_fittings(cylinder_rank(c) - 1);
+            }
+            else if (value == 1 && c.stage)
+            {
+               c.stage--;
+               c.fitted = frame_max(k->slot, c.stage);
+            }
+            else if (value == 2)
+            {
+               c.stage = frame_count(k->slot) - 1;
+               c.fitted = frame_max(k->slot, c.stage);
+            }
+            else if (value == 3)
+            {
+               c.stage = 0;
+               c.fitted = 0;
+            }
+            if (!frame_set(k, c.stage, c.fitted))
+               lab->notice = "Finish current action";
+            else
+               lab->notice = frame_spec(k->slot, c).name;
+            return;
+         }
          wk_state_t *gun = &k->weapons[k->slot].gun;
          wk_levels_t levels = gun->levels;
          if (value < 2)
@@ -339,7 +396,7 @@ static void apply(fw_game_t *g)
             r->health = r->health > 60 ? 100 : r->health + 40;
          if (value == 3)
             for (unsigned i = 0; i < SLOTS; i++)
-               k->weapons[i].ammo = weapon_capacity(&k->weapons[i].gun);
+               k->weapons[i].ammo = weapon_capacity(k, i);
          if (value == 4)
             s->shift.phone = CALL_PLACED;
          return;
@@ -524,7 +581,7 @@ bool workshop_event(fw_game_t *g, const fw_game_event_t *ev)
       lab->hidden = !lab->hidden;
       return true;
    }
-   if (ev->key >= FW_KEY_1 && ev->key <= FW_KEY_8 && ev->action < 0)
+   if (ev->key >= FW_KEY_1 && ev->key <= FW_KEY_9 && ev->action < 0)
       lab->choice[GUN] = ev->key - FW_KEY_1;
    if (lab->hidden)
       return false;
@@ -684,6 +741,7 @@ void workshop_overlay(fw_game_t *g)
    fw_ui_rect(ui, (fw_ui_rect_t){x, y, 4, 341}, mint);
    fw_ui_text(ui, x + 15, y + 9, FW_UI_HEADING, 19, 1, amber, "TEST SHED");
    fw_ui_text(ui, x + 151, y + 12, FW_UI_BODY, 15, 0, cream, "F1   Return to run");
+   const Loadout *k = &s->arsenal.kit;
    for (unsigned i = 0; i < ROWS; i++)
    {
       float top = y + 44 + i * 29;
@@ -691,23 +749,43 @@ void workshop_overlay(fw_game_t *g)
       if (hot)
          fw_ui_rounded_rect(ui, (fw_ui_rect_t){x + 10, top - 3, 280, 26}, 3, 0x426269ff);
       fw_ui_text(ui, x + 17, top, FW_UI_BODY, 16, 0, hot ? cream : mint, labels[i]);
-      fw_ui_text(ui, x + 124, top, FW_UI_HEADING, 15, 0, hot ? amber : cream, choices[i][lab->choice[i]]);
+      fw_ui_text(
+          ui,
+          x + 124,
+          top,
+          FW_UI_HEADING,
+          15,
+          0,
+          hot ? amber : cream,
+          (i == UPGRADE && stepped(k->slot) ? (k->slot == FRONTIER ? frontier_fittings : fittings)
+                                            : choices[i])[lab->choice[i]]);
    }
-   const Loadout *k = &s->arsenal.kit;
    const wk_state_t *w = &k->weapons[k->slot].gun;
    char value[88];
-   snprintf(
-       value,
-       sizeof value,
-       "T    %s  %u / 5     %s",
-       wk_axis(w->recipe, k->axis),
-       w->levels.rank[k->axis],
-       k->core == OVERCHARGE    ? "Overcharge"
-       : k->core == QUICK_CYCLE ? "Quick cycle"
-                                : "Stock");
+   WeaponBuild c = weapon_build(k, k->slot);
+   if (stepped(k->slot))
+      snprintf(
+          value,
+          sizeof value,
+          "%s   %u/%u   %s",
+          frame_spec(k->slot, c).name,
+          __builtin_popcount(c.fitted),
+          __builtin_popcount(frame_max(k->slot, c.stage)),
+          c.fitted == frame_max(k->slot, c.stage) ? (frame_ready(k->slot, c) ? "R  Evolve" : "Complete")
+                                                  : "T  Choose    Y  Fit");
+   else
+      snprintf(
+          value,
+          sizeof value,
+          "T    %s  %u / 5     %s",
+          wk_axis(w->recipe, k->axis),
+          w->levels.rank[k->axis],
+          k->core == OVERCHARGE    ? "Overcharge"
+          : k->core == QUICK_CYCLE ? "Quick cycle"
+                                   : "Stock");
    fw_ui_text(ui, x + 17, y + 222, FW_UI_BODY, 15, 0, mint, value);
    fw_ui_text(ui, x + 17, y + 246, FW_UI_BODY, 15, 0, cream, "Arrows   Choose      Enter   Apply");
-   fw_ui_text(ui, x + 17, y + 268, FW_UI_BODY, 15, 0, cream, "Tab   Hide       1 - 8   Equip");
+   fw_ui_text(ui, x + 17, y + 268, FW_UI_BODY, 15, 0, cream, "Tab   Hide       1 - 9   Equip");
    fw_ui_text(ui, x + 17, y + 288, FW_UI_BODY, 14, 0, amber, lab->notice ? lab->notice : "Ready");
    fw_ui_text(ui, x + 17, y + 312, FW_UI_HEADING, 15, 0, mint, "G    Grain sliders");
 }

@@ -198,7 +198,7 @@ pub fn build(b: *Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const single = b.option(bool, "single-pass-vulkan", "Skip redundant Vulkan probe") orelse true;
-    const shader_only = b.option(bool, "shaders-only", "Only compile Second Shift shaders, without requiring the target SDK") orelse false;
+    const shader_only = b.option(bool, "shaders-only", "Only compile Rogue Shooter shaders, without requiring the target SDK") orelse false;
     const fw = b.dependency("fieldwork", .{ .target = target, .optimize = optimize, .client = true, .@"single-pass-vulkan" = single, .@"shaders-only" = shader_only });
     if (!shader_only) @import("tests/network/arena/relay.zig").add(b, fw, target, optimize);
     if (b.option(bool, "relay-only", "Configure only the standalone relay study") orelse false) return;
@@ -223,7 +223,7 @@ pub fn build(b: *Build) void {
     const main = p.module(&.{"second-shift/main.c"});
     main.linkLibrary(station);
     main.linkLibrary(gameplay);
-    const build_game = b.step(shift, "Build Second Shift");
+    const build_game = b.step(shift, "Build Rogue Shooter");
     const app = r.exe(build_game, shift, main);
     b.getInstallStep().dependOn(build_game);
     r.put(fw.path("assets/ui/FONT-LICENSE"), "assets/ui/FONT-LICENSE");
@@ -234,15 +234,15 @@ pub fn build(b: *Build) void {
     package.addFileArg(fw.namedLazyPath("sdl-license"));
     package.addArg(app.out_filename);
     package.addArgs(r.manifest.items);
-    b.step("package", "Create a standalone Second Shift archive").dependOn(&package.step);
-    _ = r.command(b.step("run", "Launch Second Shift"), app, build_game, &.{}, false);
+    b.step("package", "Create a standalone Rogue Shooter archive").dependOn(&package.step);
+    _ = r.command(b.step("run", "Launch Rogue Shooter"), app, build_game, &.{}, false);
     const check = p.module(&.{"second-shift/check.c"});
     check.linkLibrary(station);
     check.linkLibrary(gameplay);
-    const checks = b.step("checks", "Compile Second Shift checks without launching");
+    const checks = b.step("checks", "Compile Rogue Shooter checks without launching");
     const test_app = r.exe(checks, "check", check);
     const physics = r.exe(checks, "physics-check", p.module(&.{ "second-shift/physics_check.c", "second-shift/fragments.c", "second-shift/burrlings/gibs.c" }));
-    const tests = b.step("test", "Run Second Shift tests offscreen");
+    const tests = b.step("test", "Run Rogue Shooter tests offscreen");
     const phys = b.step("test-physics", "Run physics checks");
     _ = r.command(phys, physics, checks, &.{}, true);
     tests.dependOn(phys);
@@ -250,7 +250,7 @@ pub fn build(b: *Build) void {
     _ = r.command(menu, test_app, checks, &.{"--menu"}, true);
     tests.dependOn(menu);
 
-    const all = b.step("all", "Build Second Shift, tools, studies and checks");
+    const all = b.step("all", "Build Rogue Shooter, tools, studies and checks");
     all.dependOn(build_game);
     all.dependOn(checks);
     weaponKit(p, all);

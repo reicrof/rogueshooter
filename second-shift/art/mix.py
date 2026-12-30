@@ -7,11 +7,11 @@ import wave
 from sound import RATE, write
 
 
-def mix(build):
-    folder = build / 'stock'
+def mix(build, folder='stock', frames=540):
+    folder = build / folder
     events = (folder/'cues.txt').read_text().splitlines()
     assert events and RATE % 60 == 0
-    count = 540 * (RATE // 60)
+    count = frames * (RATE // 60)
     output = [0.] * count
     stop = {}
     for line in reversed(events):
@@ -33,4 +33,7 @@ def mix(build):
 
 
 if __name__ == '__main__':
-    mix(Path(sys.argv[1]))
+    if len(sys.argv) == 4:
+        mix(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]))
+    else:
+        mix(Path(sys.argv[1]))

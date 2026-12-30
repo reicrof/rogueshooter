@@ -20,6 +20,8 @@ layout(location=0) out vec4 pixel;
 #include "stock.glsl"
 #include "paper.glsl"
 #include "shift.glsl"
+#include "courier.glsl"
+#include "frontier.glsl"
 
 void main() {
     vec3 V = viewDirection(eyeDelta);
@@ -28,7 +30,22 @@ void main() {
     vec3 N = normalize(dot(smoothNormal,smoothNormal) < 1e-8 ? face : smoothNormal);
     if (dot(N,face) < 0.) N = -N;
 
-    vec3 base = pow(max(vec3(0.), texture(baseMap,tex).rgb * material.color.rgb),vec3(1./2.2));
+    vec3 paint = texture(baseMap,tex).rgb;
+    if (abs(material.factors.y-.727)<.0001) {
+        vec3 pigment = pow(material.color.rgb,vec3(1./2.2));
+        pixel=vec4(frontierPaint(pigment,N,V,tex,material.factors.x,paint.r),depth);
+        return;
+    }
+    if (abs(material.factors.y-.715)<.0001) {
+        vec3 pigment = pow(material.color.rgb,vec3(1./2.2));
+        pixel=vec4(courierPaint(pigment,N,V,tex,material.factors.x,paint.r),depth);
+        return;
+    }
+    vec3 base = pow(max(vec3(0.), paint * material.color.rgb),vec3(1./2.2));
+    if (abs(material.factors.y-.719)<.0001) {
+        pixel=vec4(courierCloth(base,N,V,tex,material.factors.x),depth);
+        return;
+    }
     float visibility = env.sunlight.w > 0. ? sunlightAt(env.eye-eyeDelta) : 1.;
     bool emit;
     vec3 color=shiftPaint(base,N,V,visibility,tex,emit);

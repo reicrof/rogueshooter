@@ -46,5 +46,5 @@ typedef struct
 
 bool sound_init(SoundBank *bank, fw_audio_t *audio);
 void sound_play(SoundBank *bank, Cue cue, float gain);
-Cue shot_cue(Slot slot, const wk_result_t *result);
+Cue shot_cue(const Loadout *k, const wk_result_t *result);
 void mechanism_tick(SoundBank *bank, const Loadout *kit, uint64_t tick);

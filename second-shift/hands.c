@@ -102,17 +102,80 @@ static void open_breech(wk_pose_t *p, float a)
    }
 }
 
-static void panel(Station *s, fw_game_t *g, const wk_result_t *result, float progress)
+static void panel(Station *s, fw_game_t *g, float progress)
 {
    if (fw_game_paused(g))
       return;
    Loadout *k = &s->arsenal.kit;
    Weapon *w = &k->weapons[k->slot];
    fw_ui_canvas_t *ui = &s->shift.relay.hud;
+   if (stepped(k->slot))
+   {
+      WeaponBuild c = weapon_build(k, k->slot);
+      FrameSpec spec = frame_spec(k->slot, c);
+      char line[90];
+      float x = ui->width - 314, y = ui->height - 93;
+      fw_ui_rounded_rect(ui, (fw_ui_rect_t){x, y, 294, 74}, 5, 0x211d30f7);
+      snprintf(
+          line, sizeof line, "%u   %s    /    %u of %u", k->slot + 1, spec.name, c.stage + 1, frame_count(k->slot));
+      fw_ui_text(ui, x + 13, y + 6, FW_UI_HEADING, 16, 0, 0xffedcfff, line);
+      snprintf(line, sizeof line, "%u / %u", w->ammo, spec.rounds);
+      fw_ui_text(ui, x + 220, y + 6, FW_UI_HEADING, 16, 0, 0xffedcfff, line);
+      unsigned maximum = frame_max(k->slot, c.stage);
+      bool complete = c.fitted == maximum;
+      unsigned steps = __builtin_popcount(maximum & CYLINDER_BITS);
+      for (unsigned i = 0; i < 3; i++)
+      {
+         unsigned count = i ? 1 : steps;
+         unsigned level = i ? !!(c.fitted & (1u << i)) : cylinder_rank(c);
+         float pitch = 89.f / count;
+         for (unsigned j = 0; j < count; ++j)
+         {
+            unsigned color = j < level ? 0x80e4caff : i == k->axis && j == level ? 0xffbd6bff : 0x565167ff;
+            fw_ui_rect(ui, (fw_ui_rect_t){x + 13 + i * 91 + j * pitch, y + 31, pitch - 3, 3}, color);
+         }
+      }
+      char capacity[24] = "Long mag";
+      if (k->slot == FRONTIER)
+         snprintf(capacity, sizeof capacity, "%u-shot cylinder", spec.rounds + 1);
+      if (frame_ready(k->slot, c))
+         snprintf(
+             line,
+             sizeof line,
+             "%s    %s",
+             k->reload_ticks ? "Drawing" : "R    Evolve to",
+             frame_spec(k->slot, (WeaponBuild){.stage = c.stage + 1}).name);
+      else if (complete)
+         snprintf(line, sizeof line, "All fittings installed");
+      else
+         snprintf(
+             line,
+             sizeof line,
+             "T   %s     Y   Fit     %s",
+             k->axis == 0   ? capacity
+             : k->axis == 1 ? "Barrel"
+                            : spec.kit,
+             s->lab.active ? "Free"
+             : k->salvage  ? "1 part"
+                           : "1 ticket");
+      fw_ui_text(ui, x + 13, y + 39, FW_UI_BODY, 14, 0, 0xffca87ff, line);
+      if (s->lab.active || complete)
+         fw_ui_text(ui, x + 13, y + 55, FW_UI_BODY, 12, 0, 0xc3c6ceff, "I    Inspect");
+      else
+      {
+         snprintf(line, sizeof line, "%u parts    %u tickets     I  Inspect", k->salvage, s->shift.tickets);
+         fw_ui_text(ui, x + 13, y + 55, FW_UI_BODY, 12, 0, 0xc3c6ceff, line);
+      }
+      if (k->reload_ticks)
+         fw_ui_rect(ui, (fw_ui_rect_t){x, y + 70, 294 * progress, 3}, 0x73ffe1ff);
+      return;
+   }
+   wk_result_t result;
+   wk_resolve(&w->gun, &result);
    float x = ui->width - 278, y = ui->height - 72;
    fw_ui_rounded_rect(ui, (fw_ui_rect_t){x - 1, y - 1, 258, 52}, 5, 0x241f32ff);
    char text[100];
-   snprintf(text, sizeof text, "%u   %s   /   %s", 1 + k->slot, weapon_names[k->slot], wk_form(result));
+   snprintf(text, sizeof text, "%u   %s   /   %s", 1 + k->slot, weapon_names[k->slot], wk_form(&result));
    for (char *c = text; *c; c++)
       if (*c == '_')
          *c = ' ';
@@ -121,7 +184,7 @@ static void panel(Station *s, fw_game_t *g, const wk_result_t *result, float pro
    if (k->reload_ticks)
       snprintf(ammo, sizeof ammo, "Loading");
    else if (k->slot != MELEE)
-      snprintf(ammo, sizeof ammo, "%u / %u", w->ammo, weapon_capacity(&w->gun));
+      snprintf(ammo, sizeof ammo, "%u / %u", w->ammo, weapon_capacity(k, k->slot));
    snprintf(
        text,
        sizeof text,
@@ -156,9 +219,17 @@ static void arm(
     fw_part_pose_t *poses,
     const fw_view_t *v,
     fw_part_pose_t hand,
-    float side)
+    unsigned kind)
 {
-   fw_vec3_t wrist = fw_part_point(hand, side > 0 ? fw_vec3(.037f, -.045f, .099f) : fw_vec3(-.042f, -.065f, .101f));
+   bool fitted = kind == COURIER_GRIP || kind == PILGRIM_GRIP || kind == OUTRIDER_GRIP;
+   float side = kind == GRIP || fitted ? 1 : -1;
+   bool courier = fitted || kind == COURIER_SUPPORT;
+   fw_vec3_t contact = side > 0 ? fw_vec3(.037f, -.045f, .099f) : fw_vec3(-.042f, -.065f, .101f);
+   if (fitted)
+      contact = fw_vec3(.023f, -.037f, .086f);
+   if (kind == COURIER_SUPPORT)
+      contact = fw_lerp(fw_vec3(-.042f, -.064f, .091f), fw_vec3(-.050f, -.040f, .074f), hand.weights[a->brace]);
+   fw_vec3_t wrist = fw_part_point(hand, contact);
    fw_vec3_t shoulder = point(v, v->camera.eye, fw_vec3(side * .188f, -.214f, .041f));
    fw_vec3_t axis = fw_sub(wrist, shoulder);
    float d = sqrtf(fw_dot(axis, axis));
@@ -170,8 +241,8 @@ static void arm(
    d = fminf(upper + fore - .012f, fmaxf(d, .067f));
    float along = (fore * fore - upper * upper + d * d) / (2 * d);
    fw_vec3_t elbow = fw_add(fw_sub(wrist, fw_scale(axis, along)), fw_scale(pole, sqrtf(fore * fore - along * along)));
-   add(b, n, a->hands[side > 0 ? GRIP : CRADLE], poses, hand);
-   add(b, n, a->hands[SLEEVE], poses, sleeve(v, wrist, elbow, .90f));
+   add(b, n, a->hands[kind], poses, hand);
+   add(b, n, a->hands[courier ? COURIER_SLEEVE : SLEEVE], poses, sleeve(v, wrist, elbow, .90f));
    add(b, n, a->hands[UPPER], poses, sleeve(v, elbow, shoulder, 1));
 }
 
@@ -187,7 +258,7 @@ typedef struct
 {
    fw_view_t basis;
    fw_vec3_t origin;
-   float size;
+   float size, cylinder_open;
 } Carry;
 
 static fw_vec3_t locate(const Carry *c, fw_vec3_t p)
@@ -216,10 +287,11 @@ static Carry carry(
    float stride = walk * sinf(phase), weight = walk * cosf(2 * phase - .31f);
    float air = sample(h->air, alpha), land = sample(h->bounce, alpha);
    float breath = sinf((tick % 36000 + alpha) * .025f);
-   float kick = sample(h->rise, alpha);
+   float kick = sample(h->rise, alpha), rear = sample(h->rear, alpha);
+   float cylinder_open = 0;
    float x = .147f + .014f * stride - .015f * side + .20f * pan;
    float y = -.122f + .0019f * breath - .006f * weight - .016f * walk - .012f * air + land + .11f * kick + .15f * look;
-   float z = .406f - sample(h->rear, alpha) + .005f * walk * sinf(2 * phase) - .012f * walk;
+   float z = .406f - rear + .005f * walk * sinf(2 * phase) - .012f * walk;
    float yaw = -.174f + pan + .023f * walk * sinf(phase - .49f);
    float pitch = .034f + kick + look + .042f * air + .96f * land - .034f * walk - .015f * walk * cosf(2 * phase - .85f);
    float roll = .036f * stride + sample(h->twist, alpha) + .063f * side - .43f * pan;
@@ -268,8 +340,89 @@ static Carry carry(
          roll -= .088f * pull;
       }
    }
+   if (slot == SIDEARM)
+   {
+      if (k->courier.stage < SHRIKE)
+      {
+         z -= .094f;
+         y += .041f;
+         x -= .03f;
+         yaw -= .098f;
+         roll -= .083f;
+      }
+      else
+      {
+         yaw -= .045f;
+         z -= .051f;
+         x -= .013f;
+         y -= k->courier.stage == OSPREY ? .037f : .002f;
+         roll -= .067f;
+      }
+      float show = fminf(1, fmaxf(0, sample(h->inspection, alpha)));
+      bool pistol = k->courier.stage < SHRIKE;
+      x += ((pistol ? .038f : .04f) - x) * show;
+      y += ((pistol ? .057f : .018f) - y) * show + .004f * breath * show;
+      z += ((pistol ? .246f : .511f) - z) * show;
+      yaw += (-1.33f + .141f * breath - yaw) * show;
+      pitch += (.154f + .06f * breath - pitch) * show;
+      roll += (-.31f + .163f * breath - roll) * show;
+   }
+   if (slot == FRONTIER)
+   {
+      unsigned stage = k->frontier.stage;
+      bool rifle = stage == OUTRIDER;
+      float show = fminf(1, fmaxf(0, sample(h->inspection, alpha)));
+      float swing = beat(t, .16f, .48f, .86f) * (1 - ease(0, .08f, reload));
+      // Follow the angled bore back towards the firing shoulder.
+      x += .19f * rear - (rifle ? .012f : .029f);
+      z -= rifle ? .038f : .078f;
+      y += rifle ? -.008f : .025f;
+      yaw -= rifle ? .067f : .08f;
+      roll -= rifle ? .05f : .095f;
+      if (rifle)
+      {
+         // Keep the cylinder, lever and knuckles in view during the throw.
+         pitch += .038f * swing;
+         yaw -= .075f * swing;
+         roll += .105f * swing;
+         y += .037f * swing;
+         z += .016f * swing;
+      }
+      if (stage == PILGRIM)
+      {
+         pitch += .132f * swing;
+         roll += .126f * swing;
+      }
+      // Present the chamber mouths to the support hand during the reload.
+      float open = ease(0, .22f, reload) - ease(.73f, .98f, reload);
+      roll += (rifle ? .99f : .62f) * open;
+      pitch -= (rifle ? .25f : .099f) * open;
+      x += .029f * open;
+      z += .045f * open;
+      yaw -= .245f * open;
+      x += ((float[]){.026f, .056f, .085f}[stage] - x) * show;
+      y += ((rifle ? .014f : .039f) - y + .005f * breath) * show;
+      z += ((float[]){.214f, .263f, .606f}[stage] - z) * show;
+      yaw += (-1.35f + .15f * breath - yaw) * show;
+      pitch += (.13f + .062f * breath - pitch) * show;
+      roll += (-.26f + .16f * breath - roll) * show;
+      if (!rifle && show > 0)
+      {
+         // Present the cases first. Close the crane before turning to profile.
+         float age = (float)(tick - k->inspection_start) + alpha;
+         float face = show * (1 - ease(81, 113, age));
+         cylinder_open = ease(.60f, .98f, show) * ease(INSPECT_OPEN, INSPECT_OPEN + 15, age) *
+                         (1 - ease(INSPECT_CLOSE - 15, INSPECT_CLOSE, age)) * ease(.65f, 1, t);
+         x += (.055f - x) * face;
+         y += (.015f + .003f * breath - y) * face;
+         z += (.173f + .014f * stage - z) * face;
+         yaw += (-.415f + .075f * breath - yaw) * face;
+         pitch += (.07f + .04f * breath - pitch) * face;
+         roll += (.18f + .12f * breath - roll) * face;
+      }
+   }
    x += .06f * lower;
-   y -= (slot >= MELEE ? .31f : .187f) * lower;
+   y -= (hand_weapon(slot) ? .31f : .187f) * lower;
    z -= .039f * lower;
    pitch -= (slot == MELEE ? 1.13f : .48f) * lower;
    roll -= .25f * lower;
@@ -277,7 +430,7 @@ static Carry carry(
    basis.forward = blend(v->forward, v->right, yaw);
    basis.right = blend(v->right, v->forward, -yaw);
    tilt(&basis, pitch, roll);
-   return (Carry){basis, point(v, v->camera.eye, fw_vec3(x, y, z)), slot == MELEE ? .61f : .72f};
+   return (Carry){basis, point(v, v->camera.eye, fw_vec3(x, y, z)), slot == MELEE ? .61f : .72f, cylinder_open};
 }
 
 // Align the contact pose to the integer tick used by combat, even with Quick Cycle.
@@ -553,7 +706,121 @@ static void support(
    }
    left.weights[a->release] = open;
    left.weights[a->pinch] = pinch;
-   arm(a, b, n, poses, v, left, -1);
+   arm(a, b, n, poses, v, left, CRADLE);
+}
+
+// The rigid receiver, slide, magazine and accessories use one authored
+// coordinate system. Their sockets drive both wrists and the muzzle flash.
+static void frame_hands(
+    fw_game_t *g,
+    const fw_view_t *v,
+    fw_frame_overlay_t *out,
+    Slot slot,
+    float age,
+    float t,
+    float r,
+    float lower)
+{
+   Station *s = g->state;
+   Arsenal *a = &s->arsenal;
+   Loadout *k = &a->kit;
+   WeaponBuild gun = weapon_build(k, slot);
+   bool frontier = slot == FRONTIER, single = frontier && gun.stage == PILGRIM;
+   uint64_t tick = s->shift.relay.encounter->run.time.game_ticks;
+   if (frame_ready(slot, gun))
+      lower = fmaxf(lower, ease(.73f, .98f, r));
+   bool rifle = frontier && gun.stage == OUTRIDER;
+   if (rifle && slot == k->slot && r > 0 && k->reload_ticks)
+   {
+      // A cartridge changes hands on the tick that adds it to the ammo count.
+      // Keep the outgoing feed pose until that simulation step has run.
+      float elapsed = (tick - k->reload) + fminf(.999f, fw_game_alpha(g));
+      r = frontier_feed_phase(elapsed, k->reload_ticks);
+   }
+   // Hold the stock still as the hand travels back for each subsequent round.
+   float carry_reload = r;
+   if (rifle && r > .28f)
+      carry_reload = .28f + fmaxf(0, r - .56f) * (.72f / .44f);
+   Carry c = carry(k, v, tick, fw_game_alpha(g), slot, "single", t, carry_reload, frontier ? CYLINDER : BOX, lower);
+   float scale = !frontier && gun.stage == OSPREY ? .955f : 1;
+   fw_part_pose_t root = glove(&c.basis, c.origin, scale, 0);
+   CourierPose p;
+   fw_part_pose_t right;
+   float cock = 0, stroke = 0;
+   if (frontier)
+   {
+      FrontierPose f = frontier_pose(a->frontier, gun, root, k->weapons[slot].ammo, t, r, c.cylinder_open, g->frame);
+      p = (CourierPose){f.parts, f.hand.origin, f.support, f.load, f.muzzle};
+      right = f.hand;
+      right.x = fw_scale(right.x, .925f);
+      right.y = fw_scale(right.y, .925f);
+      right.z = fw_scale(right.z, .925f);
+      cock = f.cock;
+      stroke = f.stroke;
+   }
+   else
+   {
+      float rack = beat(age, 0, 1.7f, 5.6f) + beat(r, .72f, .79f, .87f);
+      float pull = ease(.18f, .435f, r) - ease(.456f, .67f, r);
+      p = courier_pose(a->courier, gun, root, rack, pull, beat(r, .246f, .45f, .588f), g->frame);
+      right = glove(&c.basis, p.grip, scale * .925f, 0);
+   }
+   fw_part_batch_t *b = fw_alloc_push_struct_array(g->frame, fw_part_batch_t, p.parts.count + 7);
+   fw_part_pose_t *poses = fw_alloc_push_struct_array(g->frame, fw_part_pose_t, 7);
+   unsigned n = 0;
+   bool pistol = frontier ? gun.stage != OUTRIDER : gun.stage < SHRIKE;
+   float show = fminf(1, fmaxf(0, sample(k->motion.inspection, fw_game_alpha(g))));
+   // Index along the frame while presenting the side or changing magazines.
+   float clear = fmaxf(ease(.1f, .83f, show), ease(.01f, .16f, r) - ease(.82f, .98f, r));
+   clear = fmaxf(clear, stroke);
+   // The index arcs out of the guard before straightening. Grip depth
+   // is an independent correction to the thumb and lower three fingers.
+   float lift = 1 - fabsf(2 * clear - 1);
+   right.weights[a->lift] = lift;
+   right.weights[a->clear] = fmaxf(0, 2 * clear - 1);
+   right.weights[a->squeeze] = beat(age, -.75f, 1.52f, 7) * fmaxf(0, 1 - 2 * clear);
+   if (single)
+      right.weights[a->cock] = cock * (1 - clear);
+   else if (!frontier)
+      right.weights[a->deep] = (float[]){0, .31f, .85f, 1}[gun.stage];
+   arm(a, b, &n, poses, v, right, rifle ? OUTRIDER_GRIP : frontier ? PILGRIM_GRIP : COURIER_GRIP);
+
+   // A joined pistol grip separates at the heel first. The left arm clears
+   // the camera before the gun comes across for inspection.
+   float take = ease(.03f, .19f, r) - ease(.69f, .94f, r);
+   float open = beat(r, 0, .10f, .20f) + beat(r, .67f, .773f, .94f);
+   if (frontier)
+   {
+      take = ease(.04f, .263f, r) - ease(.79f, .961f, r);
+      open = beat(r, .03f, .152f, .33f) + beat(r, .758f, .844f, .96f);
+   }
+   if (rifle)
+   {
+      take = ease(.04f, .27f, r) - ease(.58f, .94f, r);
+      open = beat(r, .02f, .13f, .32f) + beat(r, .54f, .70f, .96f);
+   }
+   fw_vec3_t brace = pistol ? p.grip : p.support;
+   if (pistol)
+      brace = fw_lerp(brace, point(v, v->camera.eye, fw_vec3(-.18f, -.39f, .32f)), ease(0, .50f, show));
+   float present = !frontier && gun.stage == SHRIKE ? ease(.1f, .98f, show) * (1 - take) : 0;
+   brace = point(&c.basis, brace, fw_vec3(0, -.004f * present, .018f * present));
+   fw_vec3_t hand = fw_lerp(brace, p.mag, take);
+   hand = point(&c.basis, hand, fw_vec3(-.066f * open, -.048f * open, 0));
+   fw_view_t wrist = c.basis;
+   pan_hand(&wrist, (frontier ? .58f : .22f) * take);
+   fw_part_pose_t left = glove(&wrist, hand, scale * .943f, (frontier ? .13f : -.17f) * take + .32f * present);
+   left.weights[a->reach] = open;
+   left.weights[a->clasp] = take * (1 - open);
+   left.weights[a->brace] = pistol ? (1 - take) * (1 - open) : 0;
+   arm(a, b, &n, poses, v, left, COURIER_SUPPORT);
+   // Keep the distant rifle flash legible, then clear it by peak muzzle rise.
+   float flash = (rifle ? .90f : .72f) * (1 - ease(0, frontier ? 2 : 3, age));
+   if (flash > .002f)
+      add(b, &n, a->hands[FLASH], poses, glove(&c.basis, p.muzzle, flash, 0));
+   memcpy(b + n, p.parts.batches, p.parts.count * sizeof *b);
+   out->parts = (fw_parts_t){b, n + p.parts.count};
+   out->boxes = NULL;
+   out->box_count = 0;
 }
 
 void arsenal_overlay(fw_game_t *g, const fw_view_t *v, fw_frame_overlay_t *out)
@@ -576,6 +843,12 @@ void arsenal_overlay(fw_game_t *g, const fw_view_t *v, fw_frame_overlay_t *out)
    if (released)
       t = fmaxf(t, .4f);
    float r = outgoing ? k->stowed_reload : k->reload_ticks ? (tick - k->reload + alpha) / k->reload_ticks : 0;
+   if (stepped(slot))
+   {
+      frame_hands(g, v, out, slot, age, t, r, lower);
+      panel(s, g, outgoing ? 0 : r);
+      return;
+   }
    wk_pose_t p;
    wk_result_t result;
    // Shape and mechanism share a skeleton, but there must only be one recoil.
@@ -612,9 +885,9 @@ void arsenal_overlay(fw_game_t *g, const fw_view_t *v, fw_frame_overlay_t *out)
    fw_part_pose_t right = glove(&wrist, locate(&c, grip), c.size, 0);
    float release = slot == THROWABLE ? ease(.326f, .43f, t) - ease(.67f, .783f, t) : .54f * lever;
    right.weights[a->open] = release;
-   right.weights[a->fist] = slot >= MELEE ? 1 - release : 0;
-   right.weights[a->pull] = slot < MELEE ? beat(age, -.75f, 1.52f, 7) * (1 - release) : 0;
-   arm(a, b, &n, poses, v, right, 1);
+   right.weights[a->fist] = hand_weapon(slot) ? 1 - release : 0;
+   right.weights[a->pull] = !hand_weapon(slot) ? beat(age, -.75f, 1.52f, 7) * (1 - release) : 0;
+   arm(a, b, &n, poses, v, right, GRIP);
    support(a, b, &n, poses, v, &c, &p, feed, mag, carrier, t, r);
    const wk_node_t *muzzle = wk_socket(&p, "muzzle");
    if (muzzle && age < 3)
@@ -628,9 +901,7 @@ void arsenal_overlay(fw_game_t *g, const fw_view_t *v, fw_frame_overlay_t *out)
    out->parts = (fw_parts_t){b, n + weapon.count};
    out->boxes = NULL;
    out->box_count = 0;
-   if (outgoing)
-      wk_resolve(&k->weapons[k->slot].gun, &result);
-   panel(s, g, &result, outgoing ? 0 : r);
+   panel(s, g, outgoing ? 0 : r);
 }
 void arsenal_world(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
 {

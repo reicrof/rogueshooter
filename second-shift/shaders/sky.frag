@@ -22,5 +22,6 @@ void main() {
                     paperNoise(ray.zx,span,print.grainPixels),
                     paperNoise(ray.xy,span,print.grainPixels));
     sky+=.092*dot(normalize(axis*axis),tooth)*print.intensity;
-    color=screen.tint.x<.1 ? vec4(screen.tint.rgb,1.) : vec4(sky,600.);
+    // Fractional red selects a flat inspection backdrop. Districts begin at 1.
+    color=screen.tint.x<1. ? vec4(screen.tint.rgb,1.) : vec4(sky,600.);
 }

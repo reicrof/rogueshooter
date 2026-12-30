@@ -421,6 +421,11 @@ animal_pose(const Station *s, const Minion *b, unsigned index, uint64_t tick, fl
    return pose;
 }
 
+static fw_vec3_t minion_size(unsigned breed)
+{
+   return fw_scale(breed == RAGWING ? fw_vec3(.29f, .229f, .29f) : fw_vec3(.32f, .23f, .29f), minion_scale(breed));
+}
+
 static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
 {
    const Station *s = ctx->state;
@@ -514,7 +519,7 @@ static void draw(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
       fw_instance_t *box = fw_alloc_push_struct(ctx->frame, fw_instance_t);
       *box = (fw_instance_t){
           .center = fw_add(feet, fw_vec3(0, .115f * scale, 0)),
-          .size = fw_scale(b->breed == RAGWING ? fw_vec3(.29f, .229f, .29f) : fw_vec3(.32f, .23f, .29f), scale),
+          .size = minion_size(b->breed),
           .yaw = yaw};
       fw_rigid_batch_t *pick = &rigid[scene->rigid_count++];
       *pick = fw_rigid_boxes(box, 1);
@@ -556,6 +561,25 @@ static void overlay(fw_game_t *g, const fw_view_t *view, const fw_scene_draw_t *
    }
 }
 
+static const char *live_name(uint16_t kind)
+{
+   if (kind == STATION_MINION)
+      return "Minion";
+   if (kind == STATION_FREIGHT)
+      return "Freight";
+   return relay_module.timeline->name(kind);
+}
+
+static bool live_bounds(const fw_game_t *game, fw_entity_id_t id, fw_box_geometry_t *out)
+{
+   fw_entity_ref_t ref = fw_entity_lookup(game->entities, id);
+   if (ref.kind != STATION_MINION)
+      return false;
+   const Minion *b = ref.object;
+   *out = (fw_box_geometry_t){.center = minion_center(b), .size = minion_size(b->breed)};
+   return true;
+}
+
 fw_game_config_t station_config(const char *map)
 {
    static const char *const parts[] = {STATION_PARTS NULL};
@@ -568,7 +592,9 @@ fw_game_config_t station_config(const char *map)
 fw_game_module_t station_module(void)
 {
    static const fw_game_map_ops_t maps = {prepare, activate, release};
+   static const fw_game_timeline_ops_t timeline = {.name = live_name, .bounds = live_bounds};
    fw_game_module_t m = shift_module();
+   m.timeline = &timeline;
    m.editor_groups = "Relay Freight Station";
    m.state_size = sizeof(Station);
    m.maps = &maps;

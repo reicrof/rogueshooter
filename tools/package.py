@@ -14,7 +14,7 @@ text = out / "cgltf.txt"
 text.write_text(notice[notice.index("cgltf is distributed under MIT license"):])
 files["licenses/cgltf.txt"] = text
 windows = exe.suffix == ".exe"
-archive = out.parent.parent / ("Second-Shift.zip" if windows else "Second-Shift.tar.gz")
+archive = out.parent.parent / ("Rogue-Shooter.zip" if windows else "Rogue-Shooter.tar.gz")
 tmp = archive.with_name(archive.name + ".tmp")
 if windows:
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as package:

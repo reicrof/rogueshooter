@@ -36,6 +36,7 @@ def shaped(fn, keys):
         key = obj.shape_key_add(name=name)
         for pt, v in zip(key.data, pose.v):
             pt.co = v*.001
+    return obj
 
 # A tapered line of sections following a curved centreline. Using one sweep
 # per digit avoids the intersecting balls at the knuckles in the old glove.
@@ -176,4 +177,8 @@ for i in range(6):
     a=i*tau/6
     m.tube('signal',(0,17,0),(53*cos(a),40+24*(i%2),53*sin(a)),12,.4,n=4)
 finish(m)
+# Slot 5 uses a closer fit without affecting any of the original hand poses.
+sys.path.insert(0, str(game/'art'))
+from courier_gloves import add_gloves
+add_gloves(shaped)
 export(game/'assets/gloves.glb')

@@ -276,7 +276,7 @@ static void header(fw_ui_canvas_t *ui, fw_ui_rect_t p, const char *label)
    fw_ui_rect(ui, (fw_ui_rect_t){p.x, y + 99, p.w, 9}, ink);
    for (int i = 0; i < 3; i++)
       fw_ui_line(ui, p.x + 25 + i * 7, y + 30, p.x + 30 + i * 7, y + 19, 4, ink);
-   fw_ui_text(ui, p.x + 55, y + 15, FW_UI_MONO, 15, 2, ink, "ROGUESHOOTER");
+   fw_ui_text(ui, p.x + 55, y + 15, FW_UI_MONO, 15, 2, ink, "ROGUE SHOOTER");
    fw_ui_text(ui, p.x + 21, y + 37, FW_UI_HEADING, 35, 0, ink, label);
 }
 
@@ -390,7 +390,7 @@ void menu_draw(fw_game_t *g, fw_frame_overlay_t *out)
    const char *head = m->page == DEVELOPER     ? "DEVELOPER"
                       : m->page == CONTROLS    ? "CONTROLS"
                       : m->page == QUIT_PROMPT ? "QUIT GAME?"
-                      : title(s)               ? "SECOND SHIFT"
+                      : title(s)               ? "ROGUE SHOOTER"
                                                : "PAUSED";
    header(ui, p, head);
    const char *footer = s->lab.active ? "F1   Return to run" : "F1   Test shed";
@@ -416,9 +416,9 @@ void menu_draw(fw_game_t *g, fw_frame_overlay_t *out)
           {"WASD / Mouse", "Move and look"},
           {"Space", "Jump"},
           {"Left click", "Fire or strike"},
-          {"1 - 8", "Select weapon"},
-          {"R", "Reload"},
-          {"T / Y", "Select stat / spend ticket"},
+          {"1 - 9", "Select weapon"},
+          {"R", "Reload / evolve"},
+          {"T / Y", "Choose / fit upgrade"},
           {"E", "Use station or phone"},
           {"F1 / G", "Test shed / grain controls in shed"},
           {"B", "Show fragment colliders"}};
@@ -427,12 +427,12 @@ void menu_draw(fw_game_t *g, fw_frame_overlay_t *out)
          fw_ui_text(ui, x, y + 122 + 34 * i, FW_UI_MONO, 16, 0, mint, keys[i][0]);
          fw_ui_text(ui, x + 142, y + 122 + 34 * i, FW_UI_BODY, 16, 0, cream, keys[i][1]);
       }
-      footer = "Esc   Back";
+      footer = "I   Inspect slots 5 and 9       Esc   Back";
    }
    else if (m->page == QUIT_PROMPT)
    {
       fw_ui_text(
-          ui, x, y + 131, FW_UI_BODY, 18, 0, cream, title(s) ? "Leave Second Shift?" : "Your current run will end.");
+          ui, x, y + 131, FW_UI_BODY, 18, 0, cream, title(s) ? "Leave Rogue Shooter?" : "Your current run will end.");
       footer = "Esc   Back";
    }
    else

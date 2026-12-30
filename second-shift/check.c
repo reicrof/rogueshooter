@@ -7,7 +7,7 @@ typedef struct
    Station station;
    fw_nav_agent_t *walker;
    unsigned frame, step, detour;
-   bool gallery, walking, shooting, tour, services, record, collider_overlay;
+   bool frontier, gallery, walking, shooting, tour, services, record, collider_overlay;
    uint64_t grain_default, grain_previous;
 } Run;
 
@@ -624,6 +624,104 @@ static void tissue_frame(fw_game_t *g, fw_frame_info_t info)
       fw_game_exit(g, 0);
 }
 
+static WeaponBuild sample_courier(unsigned index)
+{
+   return (WeaponBuild){.stage = (index / 4) % COURIER_FRAMES, .fitted = (1u << (index % 4)) - 1};
+}
+
+enum
+{
+   FRONTIER_VIEWS = 24,
+   DRUM_VIEWS = 10
+};
+
+static fw_camera_t courier_camera(const fw_game_t *g, float alpha)
+{
+   (void)alpha;
+   const Run *t = g->state;
+   WeaponBuild c = sample_courier(t->frame);
+   if (t->frontier)
+      return (fw_camera_t){
+          .eye = {0, 1, 3},
+          .ortho_height = t->frame >= FRONTIER_VIEWS ? .082f : (float[]){.176f, .227f, .665f}[(t->frame / 4) % 3]};
+   return (fw_camera_t){.eye = {0, 1, 3}, .ortho_height = (float[]){.249f, .274f, .456f, .566f}[c.stage]};
+}
+static void courier_scene(const fw_scene_context_t *ctx, fw_scene_draw_t *scene)
+{
+   const Run *t = ctx->state;
+   static const fw_environment_t env = {.atmosphere_tint = {.096f, .211f, .266f}};
+   static const fw_environment_t neutral = {.atmosphere_tint = {.817f, .818f, .805f}};
+   scene->environment = t->frontier ? &neutral : &env;
+   WeaponBuild c = sample_courier(t->frame);
+   unsigned half = t->frontier ? 12 : 16;
+   if (t->frontier)
+   {
+      c.stage = (t->frame / 4) % FRONTIER_FRAMES;
+      if (c.fitted & CAPACITY_FITTING)
+         c.fitted |= frame_max(FRONTIER, c.stage) & CYLINDER_BITS;
+   }
+   float yaw = t->frame < half ? -1.71f : -1.04f, pitch = t->frame < half ? -.115f : -.32f;
+   if (t->frontier)
+   {
+      yaw = t->frame < half ? 1.59f : 1.94f;
+      pitch = t->frame < half ? -.025f : -.24f;
+   }
+   bool isolated = t->frontier && t->frame >= FRONTIER_VIEWS;
+   if (isolated)
+   {
+      bool end_on = t->frame < FRONTIER_VIEWS + DRUM_VIEWS;
+      yaw = end_on ? 3.14159265f : 2.52f;
+      pitch = end_on ? 0 : -.21f;
+   }
+   fw_part_pose_t p = {
+       .x = {cosf(yaw), -sinf(yaw) * sinf(pitch), -sinf(yaw) * cosf(pitch)},
+       .y = {0, cosf(pitch), -sinf(pitch)},
+       .z = {sinf(yaw), cosf(yaw) * sinf(pitch), cosf(yaw) * cosf(pitch)}};
+   if (isolated)
+   {
+      // Photograph each cylinder at the same scale, including the long rifle drums.
+      unsigned idx = (t->frame - FRONTIER_VIEWS) % DRUM_VIEWS;
+      unsigned stage = idx < 6 ? idx / 3 : OUTRIDER, rank = idx - 3 * stage;
+      const FrontierArt *a = &t->station.arsenal.frontier[stage];
+      p.origin = fw_sub(fw_vec3(0, 1, 0), fw_part_point(p, a->axis[rank]));
+      fw_part_pose_t *pose = fw_alloc_push_struct_array(ctx->frame, fw_part_pose_t, 1);
+      fw_part_batch_t *batch = fw_alloc_push_struct_array(ctx->frame, fw_part_batch_t, 1);
+      *pose = p;
+      *batch = (fw_part_batch_t){.part = a->drum[rank], .poses = pose, .count = 1};
+      scene->parts = (fw_parts_t){batch, 1};
+      return;
+   }
+   fw_vec3_t center =
+       fw_vec3(0, (float[]){-.065f, -.058f, -.084f, -.033f}[c.stage], -(float[]){.052f, .06f, .063f, .085f}[c.stage]);
+   if (t->frontier)
+      center = fw_vec3(0, (float[]){-.037f, -.047f, -.029f}[c.stage], -(float[]){.044f, .079f, .123f}[c.stage]);
+   p.origin = fw_sub(fw_vec3(0, 1, 0), fw_part_point(p, center));
+   if (t->frontier)
+   {
+      scene->parts =
+          frontier_pose(t->station.arsenal.frontier, c, p, frontier_spec(c).rounds, 1, 0, 0, ctx->frame).parts;
+      return;
+   }
+   if (t->frame >= 16 && c.stage < SHRIKE)
+      p.origin.y += .011f;
+   scene->parts = courier_pose(t->station.arsenal.courier, c, p, 0, 0, 0, ctx->frame).parts;
+}
+static bool start_frontier(fw_game_t *g)
+{
+   ((Run *)g->state)->frontier = true;
+   return start_tissue(g);
+}
+
+static void courier_frame(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *t = g->state;
+   char path[64];
+   snprintf(path, sizeof path, t->frontier ? "frontier-%02u.png" : "courier-%02u.png", t->frame);
+   CHECK(readback(g->renderer, info, path));
+   if (++t->frame == (t->frontier ? FRONTIER_VIEWS + 2 * DRUM_VIEWS : 32))
+      fw_game_exit(g, 0);
+}
+
 static void sheet_frame(fw_game_t *g, fw_frame_info_t info)
 {
    Run *test = g->state;
@@ -708,6 +806,316 @@ static unsigned track_tick;
 static void note_sound(const char *path, unsigned slot, float gain)
 {
    fprintf(track_file, "%u %u %f %s\n", track_tick, slot, gain, path);
+}
+
+// Drive all four receivers with the real key bindings. Record fixed-clock
+// game frames separately from the clean part turnarounds in --courier.
+static void evolution_check(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Station *s = &test->station;
+   Loadout *k = &s->arsenal.kit;
+   RelayEncounter *e = s->shift.relay.encounter;
+   unsigned frame = test->frame++, stage = frame / 276, t = frame % 276;
+   s->pacified = true;
+   if (!frame)
+   {
+      for (unsigned i = 0; i < e->level.warden_count; ++i)
+         if (e->level.wardens[i].room == e->run.room)
+            CHECK(relay_defeat(e, e->level.wardens + i));
+      test->record = SDL_getenv("SHIFT_COURIER_PREVIEW") != NULL;
+      if (test->record)
+      {
+         track_file = fopen("evolution/cues.txt", "w");
+         CHECK(track_file);
+         s->sounds.record = note_sound;
+      }
+      s->shift.tickets = 0;
+      press(SDL_SCANCODE_5);
+   }
+   if (frame == 14)
+      press(SDL_SCANCODE_Y);
+   if (frame == 17)
+   {
+      CHECK(!k->courier.fitted && !k->salvage && !s->shift.tickets);
+      s->shift.tickets = 8;
+      k->salvage = 4;
+   }
+   track_tick = frame + 1;
+   if (frame < 1104 && (test->record || t == 18 || t == 56 || t == 127 || t == 169 || t == 220 || t == 246))
+   {
+      char path[80];
+      snprintf(path, sizeof path, test->record ? "evolution/%04u.png" : "step-%04u.png", frame);
+      CHECK(readback(g->renderer, info, path));
+   }
+   if (stage < COURIER_FRAMES)
+   {
+      if (t == 18)
+      {
+         CHECK(k->slot == SIDEARM && k->courier.stage == stage && k->courier.fitted == 0);
+         CHECK(k->weapons[SIDEARM].ammo == weapon_capacity(k, SIDEARM));
+         press(SDL_SCANCODE_I);
+      }
+      if (t == 56 || t == 84 || t == 112)
+         press(SDL_SCANCODE_Y);
+      if (t == 68 || t == 96 || t == 124)
+      {
+         unsigned fitted = (1u << ((t - 68) / 28 + 1)) - 1;
+         CHECK(k->courier.fitted == fitted && k->inspecting);
+         CHECK(k->weapons[SIDEARM].ammo == weapon_capacity(k, SIDEARM));
+      }
+      if (t == 126 && stage == WREN)
+         CHECK(k->salvage == 1 && s->shift.tickets == 8);
+      if (t == 142)
+         press(SDL_SCANCODE_I);
+      if (t == 170)
+         shoot_once();
+      if (t == 181)
+      {
+         CHECK(k->weapons[SIDEARM].ammo + 1 == weapon_capacity(k, SIDEARM));
+         CHECK(e->run.shots == stage + 1);
+         CHECK(k->weapons[SIDEARM].gun.action_ticks == courier_spec(k->courier).cycle);
+      }
+      if (t == 190)
+         press(SDL_SCANCODE_R);
+      if (t == 194)
+      {
+         CHECK(k->reload_ticks && k->feed == BOX);
+         press(SDL_SCANCODE_Y);
+      }
+      if (t == 209)
+         CHECK(k->courier.stage == stage && k->courier.fitted == FITTED);
+      return;
+   }
+   if (frame == 1104)
+   {
+      CHECK(k->courier.stage == OSPREY && k->courier.fitted == FITTED && !k->reload_ticks);
+      CHECK(!k->salvage && !s->shift.tickets);
+      if (test->record)
+      {
+         s->sounds.record = NULL;
+         fclose(track_file);
+      }
+      press(SDL_SCANCODE_F1);
+   }
+   if (frame == 1108)
+   {
+      CHECK(s->lab.active && k->courier.stage == OSPREY && k->courier.fitted == FITTED);
+      CHECK(frame_set(k, WREN, 0));
+      press(SDL_SCANCODE_T);
+      press(SDL_SCANCODE_Y);
+   }
+   if (frame == 1112)
+   {
+      CHECK(k->courier.fitted == LONG_BARREL && s->shift.tickets == 4);
+      press(SDL_SCANCODE_Y);
+      press(SDL_SCANCODE_Y);
+      press(SDL_SCANCODE_R);
+   }
+   if (frame == 1117)
+   {
+      CHECK(k->reload_ticks && frame_ready(SIDEARM, k->courier));
+      press(SDL_SCANCODE_1);
+   }
+   if (frame == 1120)
+      press(SDL_SCANCODE_5);
+   if (frame == 1180)
+   {
+      CHECK(!k->reload_ticks && k->courier.stage == WREN && frame_ready(SIDEARM, k->courier));
+      k->weapons[SIDEARM].ammo = 0;
+   }
+   if (frame == 1185)
+      CHECK(k->reload_ticks && k->courier.stage == WREN);
+   if (frame == 1254)
+   {
+      CHECK(!k->reload_ticks && k->courier.stage == KESTREL && k->weapons[SIDEARM].ammo == 15);
+      press(SDL_SCANCODE_F1);
+   }
+   if (frame == 1258)
+   {
+      CHECK(
+          !s->lab.active && k->slot == SIDEARM && k->courier.stage == OSPREY && k->courier.fitted == FITTED &&
+          k->weapons[SIDEARM].ammo == 48);
+      puts("PASS  Courier fittings, inspect, ammo, three discrete swaps, reload cancellation and F1 restore");
+      fw_game_exit(g, 0);
+   }
+}
+
+// Fixed-tick footage doubles as an input test of all three frames.
+static void frontier_run(fw_game_t *g, fw_frame_info_t info)
+{
+   Run *test = g->state;
+   Station *s = &test->station;
+   Loadout *k = &s->arsenal.kit;
+   RelayEncounter *e = s->shift.relay.encounter;
+   unsigned frame = test->frame++, stage = frame / 360, t = frame % 360;
+   s->pacified = true;
+   if (!frame)
+   {
+      for (unsigned i = 0; i < e->level.warden_count; i++)
+         if (e->level.wardens[i].room == e->run.room)
+            CHECK(relay_defeat(e, e->level.wardens + i));
+      test->record = SDL_getenv("SHIFT_FRONTIER_PREVIEW") != NULL;
+      if (test->record)
+      {
+         track_file = fopen("frontier/cues.txt", "w");
+         CHECK(track_file);
+         s->sounds.record = note_sound;
+      }
+      k->salvage = 0;
+      s->shift.tickets = 0;
+      press(SDL_SCANCODE_9);
+   }
+   if (frame == 14)
+      press(SDL_SCANCODE_Y);
+   if (frame == 17)
+   {
+      CHECK(!k->frontier.fitted);
+      k->salvage = 9;
+      s->shift.tickets = 4;
+   }
+   track_tick = frame + 1;
+   if (stage < FRONTIER_FRAMES)
+   {
+      if (test->record || t == 18 || t == 52 || t == 139 || t == 178 || t == 183 || t == 196 || t == 282 || t == 308 ||
+          t == 328)
+      {
+         char path[80];
+         snprintf(path, sizeof path, test->record ? "frontier/%04u.png" : "wheel-%04u.png", frame);
+         CHECK(readback(g->renderer, info, path));
+      }
+      WeaponBuild c = k->frontier;
+      FrameSpec spec = frontier_spec(c);
+      Weapon *w = k->weapons + FRONTIER;
+      if (t == 18)
+      {
+         CHECK(k->slot == FRONTIER && c.stage == stage && !c.fitted && w->ammo == spec.rounds);
+         press(SDL_SCANCODE_I);
+      }
+      unsigned installs = spec.extra + 2;
+      for (unsigned j = 0; j < installs; ++j)
+      {
+         if (t == 53 + 20 * j)
+            press(SDL_SCANCODE_Y);
+         if (t == 60 + 20 * j)
+         {
+            unsigned level = j < spec.extra ? j + 1 : spec.extra;
+            CHECK(cylinder_rank(c) == level && k->inspecting && w->ammo == spec.rounds);
+            CHECK(w->ammo == 3 + stage * 3 + level);
+            CHECK((unsigned)__builtin_popcount(c.fitted) == j + 1);
+         }
+      }
+      if (t == 151)
+         press(SDL_SCANCODE_I);
+      if (t == 181 || t == 220)
+         shoot_once();
+      // Each shot drives the hands back first, then lifts the muzzle.
+      // Check both shots on the live clock, including the grip upgrade.
+      if (t == 182 || t == 221)
+         CHECK(k->motion.rear.x > .02f && k->motion.rise.x > 0);
+      if (t == 184 || t == 223)
+      {
+         CHECK(k->motion.rear.x < k->motion.rear.previous);
+         CHECK(k->motion.rise.x > (stage == OUTRIDER ? .055f : .08f) && k->motion.rise.x < .16f);
+      }
+      if (t == 201 || t == 240)
+         CHECK(fabsf(k->motion.rise.x) < .01f && fabsf(k->motion.rear.x) < .001f);
+      if (t == 249)
+      {
+         CHECK(w->ammo + 2 == spec.rounds && w->gun.action_ticks == spec.cycle);
+         CHECK(e->run.shots == 2 * (stage + 1));
+      }
+      if (t == 259)
+         press(SDL_SCANCODE_R);
+      if (stage == OUTRIDER && t == 301)
+         CHECK(k->reload_ticks && w->ammo == spec.rounds - 1);
+      if (stage == OUTRIDER && t == 329)
+         CHECK(k->reload_ticks && w->ammo == spec.rounds);
+      if (t == 280)
+         CHECK(k->reload_ticks && k->feed == (stage == OUTRIDER ? GATE : CYLINDER) && c.stage == stage);
+      return;
+   }
+   if (frame == 1080)
+   {
+      CHECK(!k->salvage && !s->shift.tickets && !k->reload_ticks && k->weapons[FRONTIER].ammo == 12);
+      CHECK(
+          k->frontier.stage == OUTRIDER && k->frontier.fitted == frame_max(FRONTIER, k->frontier.stage) &&
+          !k->courier.fitted);
+      CHECK(s->sounds.next[FX_LEVER] && s->sounds.next[FX_INDEX]);
+      if (test->record)
+      {
+         s->sounds.record = NULL;
+         fclose(track_file);
+      }
+      press(SDL_SCANCODE_F1);
+   }
+   if (frame == 1085)
+   {
+      CHECK(s->lab.active && frame_set(k, PILGRIM, 0));
+      press(SDL_SCANCODE_T);
+      press(SDL_SCANCODE_Y);
+   }
+   if (frame == 1089)
+   {
+      CHECK(k->frontier.fitted == LONG_BARREL && s->shift.tickets == 4);
+      press(SDL_SCANCODE_Y);
+      press(SDL_SCANCODE_Y);
+      press(SDL_SCANCODE_Y);
+      press(SDL_SCANCODE_R);
+   }
+   if (frame == 1093)
+   {
+      CHECK(k->reload_ticks && frame_ready(FRONTIER, k->frontier));
+      press(SDL_SCANCODE_5);
+   }
+   if (frame == 1112)
+   {
+      CHECK(k->slot == SIDEARM && !k->courier.fitted && !k->reload_ticks);
+      press(SDL_SCANCODE_Y);
+      press(SDL_SCANCODE_9);
+   }
+   if (frame == 1130)
+   {
+      CHECK(
+          k->slot == FRONTIER && k->courier.fitted == CAPACITY_FITTING &&
+          k->frontier.fitted == frame_max(FRONTIER, k->frontier.stage));
+      k->weapons[FRONTIER].ammo = 0;
+   }
+   if (frame == 1134)
+      CHECK(k->frontier.stage == PILGRIM && k->reload_ticks);
+   if (frame == 1225)
+   {
+      CHECK(k->frontier.stage == MARSHAL && !k->frontier.fitted && k->weapons[FRONTIER].ammo == 6);
+      CHECK(frame_set(k, OUTRIDER, frame_max(FRONTIER, OUTRIDER)));
+      k->weapons[FRONTIER].ammo = 5;
+      press(SDL_SCANCODE_R);
+   }
+   if (frame == 1265)
+   {
+      CHECK(k->reload_ticks && k->weapons[FRONTIER].ammo == 6);
+      press(SDL_SCANCODE_5);
+   }
+   if (frame == 1282)
+   {
+      CHECK(!k->reload_ticks && k->weapons[FRONTIER].ammo == 6);
+      press(SDL_SCANCODE_9);
+   }
+   if (frame == 1298)
+   {
+      CHECK(!k->reload_ticks && k->weapons[FRONTIER].ammo == 6);
+      press(SDL_SCANCODE_F1);
+   }
+   if (frame == 1303)
+   {
+      CHECK(
+          !s->lab.active && k->frontier.stage == OUTRIDER &&
+          k->frontier.fitted == frame_max(FRONTIER, k->frontier.stage) && k->weapons[FRONTIER].ammo == 12 &&
+          !k->courier.fitted);
+      puts(
+          "PASS  Frontier fittings, firing, two evolutions, capacity, reload cancellation, slot isolation and F1 "
+          "restore");
+      fw_game_exit(g, 0);
+   }
 }
 
 // Use the actual player camera and mouse events. The optional recording is
@@ -809,7 +1217,7 @@ static void freight_check(fw_game_t *g, fw_frame_info_t info)
    if (frame == 275)
    {
       CHECK(s->sounds.next[FX_WOOD] && fw_entity_position(g->entities, box).z < f->bases[crate].z - .25f);
-      CHECK(r->hits == 1 && r->shots == 3);
+      CHECK(r->hits == 1 && r->shots == 3 && s->arsenal.kit.salvage == 1);
       press(SDL_SCANCODE_R);
    }
    if (frame == 370)
@@ -824,6 +1232,7 @@ static void freight_check(fw_game_t *g, fw_frame_info_t info)
          CHECK(!fclose(track_file));
       }
       CHECK(s->habitat->animals[5].released && r->shots == 4 && r->hits == 2);
+      CHECK(s->arsenal.kit.salvage == 2);
       freight_blast(g, fw_add(f->bases[reel], fw_vec3(0, .3f, .7f)), 2.5f);
    }
    if (frame == 542)
@@ -1413,6 +1822,62 @@ static void shed_check(fw_game_t *g, fw_frame_info_t info)
    }
 }
 
+static void check_cylinder(fw_game_t *g, const FrontierArt *art, WeaponBuild build)
+{
+   fw_alloc_tmp_t tmp = fw_alloc_tmp_begin(g->frame);
+   fw_part_pose_t root = {.x = {1, 0, 0}, .y = {0, 1, 0}, .z = {0, 0, 1}};
+   const FrontierArt *a = art + build.stage;
+   unsigned size = frontier_spec(build).rounds, rank = cylinder_rank(build);
+   float angle = 6.2831853f / size;
+   for (unsigned spent = 0; spent <= size; spent++)
+   {
+      unsigned ammo = size - spent;
+      fw_parts_t p = frontier_pose(art, build, root, ammo, 1, 0, 0, g->frame).parts;
+      const fw_part_batch_t *wheel = p.batches + 3;
+      CHECK(wheel->part == a->drum[rank]);
+      CHECK(fabsf(wheel->poses->x.x - cosf(angle * spent)) < 1e-5f);
+      CHECK(fabsf(wheel->poses->x.y - sinf(angle * spent)) < 1e-5f);
+      if (build.stage == OUTRIDER)
+      {
+         const fw_part_batch_t *last = p.batches + p.count - 1;
+         if (ammo)
+         {
+            CHECK(last->part == a->round && last->count == ammo);
+            fw_vec3_t delta = fw_sub(last->poses->origin, a->chamber[rank]);
+            CHECK(fw_dot(delta, delta) < 1e-10f);
+         }
+         else
+            CHECK(last->part != a->round);
+      }
+   }
+   if (build.stage == OUTRIDER)
+   {
+      // Track a single round from the hand into the drum on the exact seat tick.
+      float duration = GATE_IN + GATE_FEED + GATE_OUT;
+      float r0 = frontier_feed_phase(GATE_IN + GATE_SEAT - .001f, duration);
+      float r1 = frontier_feed_phase(GATE_IN + GATE_SEAT, duration);
+      fw_parts_t before = frontier_pose(art, build, root, size - 1, 1, r0, 0, g->frame).parts;
+      fw_parts_t after = frontier_pose(art, build, root, size, 1, r1, 0, g->frame).parts;
+      CHECK(before.count == after.count + 1);
+      const fw_part_batch_t *hand = before.batches + before.count - 2, *full = after.batches + after.count - 1;
+      CHECK(hand->part == a->round && hand->count == 1 && full->part == a->round && full->count == size);
+      fw_vec3_t delta = fw_sub(hand->poses->origin, full->poses->origin);
+      CHECK(fw_dot(delta, delta) < 1e-10f);
+   }
+   else
+   {
+      fw_parts_t inspect = frontier_pose(art, build, root, size, 1, 0, 1, g->frame).parts;
+      fw_part_pose_t swing = inspect.batches[3].poses[0];
+      fw_vec3_t delta = fw_sub(fw_part_point(swing, a->hinge), a->hinge);
+      CHECK(fw_dot(delta, delta) < 1e-10f && fw_part_point(swing, a->axis[rank]).x < -.02f);
+      CHECK(inspect.batches[4].part == a->rounds[rank] && inspect.batches[4].poses->x.y == swing.x.y);
+      fw_parts_t eject = frontier_pose(art, build, root, 0, 1, .34f, 0, g->frame).parts;
+      const fw_part_batch_t *last = eject.batches + eject.count - 1;
+      CHECK(last->part == a->spent && last->count == size);
+   }
+   fw_alloc_tmp_end(&tmp);
+}
+
 static void configurations(fw_game_t *g)
 {
    Station *s = g->state;
@@ -1428,17 +1893,40 @@ static void configurations(fw_game_t *g)
       unsigned seen = 0;
       k->slot = slot;
       wk_state_t *w = &k->weapons[slot].gun;
-      for (unsigned combo = 0; combo < 1296; combo++)
+      unsigned combinations = slot == FRONTIER ? 40 : slot == SIDEARM ? COURIER_FRAMES * 8 : 1296u;
+      for (unsigned combo = 0; combo < combinations; combo++)
       {
          unsigned v = combo;
          wk_levels_t levels = {0};
          for (unsigned j = 0; j < 4; j++, v /= 6)
             levels.rank[j] = v % 6;
-         if (!wk_equip(w, weapon_names[slot], levels))
-            continue;
-         wk_result_t result;
-         CHECK(wk_begin(w, 195, &result));
-         seen |= 1u << result.form;
+         if (stepped(slot))
+         {
+            k->reload_ticks = 0;
+            if (slot == FRONTIER)
+            {
+               // Each of ten cylinder sizes with all four barrel/accessory choices.
+               unsigned stage = (combo / 4 < 6) ? combo / 12 : OUTRIDER;
+               unsigned rank = combo / 4 - stage * 3;
+               CHECK(frame_set(k, stage, cylinder_fittings(rank) | ((combo % 4) << 1)));
+               CHECK(weapon_capacity(k, slot) == 3 + combo / 4);
+               if (combo % 4 == 0)
+                  check_cylinder(g, s->arsenal.frontier, k->frontier);
+            }
+            else
+               CHECK(frame_set(k, combo / 8, combo % 8));
+            WeaponBuild c = weapon_build(k, slot);
+            w->action_ticks = frame_spec(slot, c).cycle;
+            seen |= 1u << c.stage;
+         }
+         else
+         {
+            if (!wk_equip(w, weapon_names[slot], levels))
+               continue;
+            wk_result_t result;
+            CHECK(wk_begin(w, 195, &result));
+            seen |= 1u << result.form;
+         }
          // Cover firing, contact, follow-through, walking, flight, a
          // partially open action, magazine removal and seating a round.
          for (unsigned mode = 0; mode < 8; mode++)
@@ -1462,6 +1950,90 @@ static void configurations(fw_game_t *g)
             arsenal_overlay(g, &view, &out);
             s->shift.relay.hud.count = quads;
             CHECK(out.parts.count >= 4);
+            if (slot == FRONTIER)
+            {
+               WeaponBuild c = k->frontier;
+               const FrontierArt *a = s->arsenal.frontier + c.stage;
+               const fw_part_batch_t *b = out.parts.batches;
+               CHECK(b[0].part == s->arsenal.hands[c.stage == OUTRIDER ? OUTRIDER_GRIP : PILGRIM_GRIP]);
+               CHECK(b[3].part == s->arsenal.hands[COURIER_SUPPORT]);
+               unsigned parts = 8 + !!(c.fitted & FITTING);
+               CHECK(out.parts.count >= 6 + parts);
+               unsigned start = 6;
+               while (start < out.parts.count && b[start].part != a->body)
+                  ++start;
+               CHECK(start + parts <= out.parts.count);
+               const fw_part_batch_t *gun = b + start;
+               CHECK(
+                   gun[0].part == a->body && gun[1].part == a->action &&
+                   gun[2].part == a->tube[!!(c.fitted & LONG_BARREL)]);
+               unsigned cap = cylinder_rank(c);
+               CHECK(gun[3].part == a->drum[cap]);
+               if (c.stage == OUTRIDER)
+               {
+                  CHECK(gun[4].part == a->gate && gun[7].part == a->lever);
+                  const fw_part_batch_t *loaded = b + out.parts.count - 1;
+                  CHECK(loaded->part == a->round && loaded->count == k->weapons[slot].ammo);
+                  fw_part_pose_t drum = gun[3].poses[0], root = gun[0].poses[0];
+                  fw_vec3_t delta = fw_sub(fw_part_point(drum, a->axis[cap]), fw_part_point(root, a->axis[cap]));
+                  CHECK(fw_dot(delta, delta) < 1e-10f);
+                  if (mode == 1)
+                     CHECK(fw_dot(drum.x, root.x) < .999f * fw_dot(root.x, root.x));
+                  if (mode == 3)
+                     CHECK(fw_dot(drum.x, root.x) > .999f * fw_dot(root.x, root.x));
+               }
+               else
+                  CHECK(gun[4].part == a->rounds[cap] && gun[7].part == a->crane);
+               CHECK(gun[5].part == a->hammer && gun[6].part == a->trigger);
+               if (c.fitted & FITTING)
+                  CHECK(gun[parts - 1].part == a->kit);
+               fw_vec3_t grip = fw_part_point(gun[c.stage == OUTRIDER ? 7 : 0].poses[0], a->grip);
+               fw_vec3_t d = fw_sub(b[0].poses[0].origin, grip);
+               CHECK(fw_dot(d, d) < 1e-10f);
+               if (mode == 6 && c.stage != OUTRIDER)
+               {
+                  fw_vec3_t hold = fw_part_point(gun[4].poses[0], a->hold[cap]);
+                  d = fw_sub(b[3].poses[0].origin, hold);
+                  CHECK(fw_dot(d, d) < 1e-10f);
+               }
+            }
+            if (slot == SIDEARM)
+            {
+               CHECK(out.parts.count >= 10);
+               WeaponBuild c = k->courier;
+               const CourierArt *a = s->arsenal.courier + c.stage;
+               const fw_part_batch_t *gun = out.parts.batches + out.parts.count - ((c.fitted & FITTING) ? 5 : 4);
+               CHECK(gun[0].part == a->body && gun[1].part == a->action);
+               CHECK(gun[2].part == a->tube[!!(c.fitted & LONG_BARREL)]);
+               CHECK(gun[3].part == a->mag[!!(c.fitted & CAPACITY_FITTING)]);
+               if (c.fitted & FITTING)
+                  CHECK(gun[4].part == a->kit);
+               // Verify the sockets after animation and scaling, including
+               // both magazine lengths while the magazine is detached.
+               const fw_part_batch_t *arms = out.parts.batches;
+               CHECK(arms[0].part == s->arsenal.hands[COURIER_GRIP]);
+               CHECK(arms[3].part == s->arsenal.hands[COURIER_SUPPORT]);
+               fw_vec3_t grip = fw_part_point(gun[0].poses[0], a->grip);
+               fw_vec3_t delta = fw_sub(arms[0].poses[0].origin, grip);
+               CHECK(fw_dot(delta, delta) < 1e-10f);
+               fw_part_pose_t right = arms[0].poses[0], left = arms[3].poses[0];
+               CHECK((c.stage == WREN) == (right.weights[s->arsenal.deep] == 0));
+               if (mode == 5 || mode == 6)
+                  CHECK(right.weights[s->arsenal.clear] == 1 && right.weights[s->arsenal.squeeze] == 0);
+               if (mode < 4)
+               {
+                  fw_vec3_t support = c.stage < SHRIKE ? grip : fw_part_point(gun[0].poses[0], a->support);
+                  delta = fw_sub(left.origin, support);
+                  CHECK(fw_dot(delta, delta) < 1e-10f);
+                  CHECK(left.weights[s->arsenal.brace] == (c.stage < SHRIKE ? 1.f : 0.f));
+               }
+               else if (mode == 5 || mode == 6)
+               {
+                  fw_vec3_t hold = fw_part_point(gun[3].poses[0], a->hold[!!(c.fitted & CAPACITY_FITTING)]);
+                  delta = fw_sub(left.origin, hold);
+                  CHECK(fw_dot(delta, delta) < 1e-10f && left.weights[s->arsenal.clasp] == 1.f);
+               }
+            }
             for (unsigned j = 0; j < out.parts.count; j++)
             {
                const fw_part_batch_t *batch = &out.parts.batches[j];
@@ -1475,9 +2047,17 @@ static void configurations(fw_game_t *g)
                      CHECK(p->weights[q] >= 0 && p->weights[q] <= 1);
                      sum += p->weights[q];
                   }
-                  if (batch->part == s->arsenal.hands[GRIP] || batch->part == s->arsenal.hands[CRADLE])
+                  // Depth and thumb motion are independent of the index finger.
+                  if (batch->part == s->arsenal.hands[COURIER_GRIP])
+                     sum -= p->weights[s->arsenal.deep];
+                  if (batch->part == s->arsenal.hands[PILGRIM_GRIP])
+                     sum -= p->weights[s->arsenal.cock];
+                  if (batch->part == s->arsenal.hands[GRIP] || batch->part == s->arsenal.hands[CRADLE] ||
+                      batch->part == s->arsenal.hands[COURIER_GRIP] || batch->part == s->arsenal.hands[PILGRIM_GRIP] ||
+                      batch->part == s->arsenal.hands[OUTRIDER_GRIP] ||
+                      batch->part == s->arsenal.hands[COURIER_SUPPORT])
                      CHECK(sum <= 1.0001f);
-                  if (batch->part == s->arsenal.hands[SLEEVE])
+                  if (batch->part == s->arsenal.hands[SLEEVE] || batch->part == s->arsenal.hands[COURIER_SLEEVE])
                      CHECK(fabsf(fw_dot(p->z, p->z) - .81f) < .0001f);
                   CHECK(
                       isfinite(fw_dot(p->origin, p->origin)) && fw_dot(p->x, p->x) > 0 && fw_dot(p->y, p->y) > 0 &&
@@ -1493,7 +2073,7 @@ static void configurations(fw_game_t *g)
    *k = saved;
    r->time.game_ticks = tick;
    printf("Checked %u rank combinations across %u forms\n", count, forms);
-   CHECK(count == 6768 && forms == 46);
+   CHECK(count == 5544 && forms == 47);
 }
 static void bench(fw_game_t *g, fw_frame_info_t info)
 {
@@ -1526,23 +2106,26 @@ static void bench(fw_game_t *g, fw_frame_info_t info)
    if (t == 21)
    {
       CHECK(r->shots == slot + 1);
-      wk_result_t v;
-      CHECK(wk_resolve(&k->weapons[slot].gun, &v));
-      CHECK(s->sounds.next[shot_cue(slot, &v)] > 0);
+      wk_result_t v = {0};
+      if (!stepped(slot))
+         CHECK(wk_resolve(&k->weapons[slot].gun, &v));
+      CHECK(s->sounds.next[shot_cue(k, &v)] > 0);
    }
    if (t == 52)
       press(SDL_SCANCODE_R);
    if (t == 60 && slot != MELEE)
       CHECK(k->reload_ticks);
    if (t == 145)
-      CHECK(!k->reload_ticks && k->weapons[slot].ammo == weapon_capacity(&k->weapons[slot].gun));
+      CHECK(!k->reload_ticks && k->weapons[slot].ammo == weapon_capacity(k, slot));
    if (t == 16 || t == 23 || t == 82 || t == 150)
    {
       char path[80];
       snprintf(path, sizeof path, "pose-%u-%u.png", slot, t);
       CHECK(readback(g->renderer, info, path));
    }
-   if (t == 138)
+   if (t == 138 && stepped(slot))
+      CHECK(frame_set(k, frame_count(slot) - 1, frame_max(slot, frame_count(slot) - 1)));
+   else if (t == 138)
    {
       wk_state_t *gun = &k->weapons[slot].gun;
       wk_levels_t levels = {0};
@@ -1877,6 +2460,34 @@ int main(int argc, char **argv)
       m.camera = relay_camera;
       m.presented = menu_check;
    }
+   else if (argc > 1 && !strcmp(argv[1], "--frontier-run"))
+   {
+      preview = SDL_getenv("SHIFT_FRONTIER_PREVIEW") != NULL;
+      cfg.width = preview ? 1120 : 800;
+      cfg.height = cfg.width * 9 / 16;
+      m.camera = relay_camera;
+      m.presented = frontier_run;
+   }
+   else if (argc > 1 && !strcmp(argv[1], "--evolution"))
+   {
+      preview = SDL_getenv("SHIFT_COURIER_PREVIEW") != NULL;
+      cfg.width = preview ? 1120 : 800;
+      cfg.height = cfg.width * 9 / 16;
+      m.camera = relay_camera;
+      m.presented = evolution_check;
+   }
+   else if (argc > 1 && (!strcmp(argv[1], "--courier") || !strcmp(argv[1], "--frontier")))
+   {
+      preview = true;
+      cfg.width = 1344;
+      cfg.height = 768;
+      m.fixed_update = NULL;
+      m.event = NULL;
+      m.init = !strcmp(argv[1], "--frontier") ? start_frontier : start_tissue;
+      m.camera = courier_camera;
+      m.build_scene = courier_scene;
+      m.presented = courier_frame;
+   }
    else if (argc > 1 && !strcmp(argv[1], "--tissue"))
    {
       preview = true;
@@ -1955,7 +2566,7 @@ int main(int argc, char **argv)
       preview = SDL_getenv("SHIFT_HOLD_SHED") != NULL;
       m.camera = relay_camera;
       m.presented = shed_check;
-      cfg.title = "Second Shift / Test shed verification";
+      cfg.title = "Rogue Shooter / Test shed verification";
    }
    else if (argc > 1 && !strcmp(argv[1], "--weapons"))
    {

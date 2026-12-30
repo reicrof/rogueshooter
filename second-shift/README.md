@@ -1,4 +1,4 @@
-# RogueShooter / Second Shift
+# Rogue Shooter
 
 The last electric is leaving Platform 12. Cross the station, find the amber core and fight through the generating hall to reach the freight quay. Choose the station or one of three additional districts on the title screen. All four maps use the [gameplay code in this repository](relay/).
 
@@ -14,9 +14,11 @@ Unpack the Linux x86-64 archive into an empty directory and run `./second-shift`
 | F1 | Enter the test shed or resume your run |
 | G in the test shed | Open or close the live grain sliders |
 | 1 – 4 | Forge, shotgun, lever action, revolver |
-| 5 – 8 | Sidearm, Patrol, melee, throwable |
+| 5 – 8 | Courier, Patrol, melee, throwable |
+| 9 | Frontier revolver progression |
 | R during play | Reload the equipped weapon. Empty weapons reload automatically. |
-| T then Y | Cycle the highlighted stat, then spend a ticket on a rank |
+| T then Y | Choose an upgrade and install it. In slots 5 and 9 this selects a fitting. |
+| I in slots 5 and 9 | Turn the weapon for inspection. You can install parts while looking at it. |
 | B | Toggle gib collision outlines (off by default) |
 | E | Use the payphone or vending machine, or return to the phone after defeat |
 | Left or right arrow | Fit Overcharge or Quick Cycle when prompted |
@@ -46,24 +48,72 @@ In each new district, fit the amber core in the first room. Defeat the Inspector
 
 Launch a particular map from the unpacked folder with `./second-shift --map night-mail` or from the project root with `zig build run -- --map night-mail`.
 
+### Courier progression (slot 5)
+
+Press **5** to draw the Wren. **I** shows the side profile. **T** cycles the remaining fittings and **Y** installs one. The three bars show what is installed in mint and the selected fitting in amber. Each minion you kill with any weapon earns one part. Each fitting spends one part, or one Inspector ticket when you have no parts. The test shed makes all fittings free.
+
+Pick the three fittings in any order. A longer barrel tightens spread. The magazine changes capacity. The third fitting depends on the model.
+
+| Model | Type | Magazine | Third fitting | Effect |
+| --- | --- | --- | --- | --- |
+| Wren | Pocket pistol | 7 → 11 | Compensator | Less kick and quicker repeat shots |
+| Kestrel | Service pistol | 15 → 20 | Reflex sight | Tighter spread |
+| Shrike | Submachine gun | 25 → 35 | Muzzle brake | Less kick and quicker repeat shots |
+| Osprey | Carbine | 36 → 48 | Prism scope | Tighter spread |
+
+With all three installed, **R** works even on a full magazine. Finishing the reload, including an automatic reload, draws the next model with its own three open slots. Switching away mid-reload keeps your current build. A fully fitted Osprey stays equipped on reload. In the **F1** shed use **Upgrade** to advance, go back, jump to the finished Osprey or reset to the Wren.
+
+Each frame is a separate rigid assembly. The slide or bolt, magazine, barrel and third fitting have their own meshes. The hand and muzzle sockets travel with the moving parts. The two sights improve accuracy without changing the camera. See `courier.c` for stats and assembly, `art/courier.py` for the Blender source and `shaders/courier.glsl` for finishes.
+
+Run `zig build courier` with Blender and Cycles to rebuild the parts library. `art/courier_finish.py` bakes the rounded frames and moving actions into one shared 2048 × 2048 contact shadow map. Each pair is isolated from the other models and removable upgrades during the bake. The walnut and textured grips keep their own grain coordinates. No baking is required to play the game.
+
+Use `zig build courier-study` to save an editable `zig-out/bin/second-shift/courier.blend` with linked stock and fitted assemblies. The hidden **Parts and sockets** collection holds the local originals. Run `zig build courier-preview` for the comparison sheets and the 60 fps in-game clip in `examples/`. From the build folder, `./check --evolution` exercises the controls and `./check --courier` renders profiles and cylinder close-ups and three-quarter views.
+
+### Frontier progression (slot 9)
+
+Press **9** for Frontier. The original revolver remains in slot 4. Frontier shares Courier’s parts and tickets and keeps its own fittings and ammunition. For a quick preview, enter the **F1** test shed, press **9**, then **I** to inspect. The handguns swing the cylinder out to show each chamber before turning sideways. Use **T** to select a fitting and **Y** to install it. Each capacity upgrade adds one chamber and fits a new cylinder. The three-shot cylinder has a rounded triangular cross section. Later cylinders get wider and rounder, with flutes starting at five shots. Firing rotates the cylinder. Its size reflects maximum capacity, even when empty.
+
+The capacity track stays selected until the last cylinder is installed or you press **T**. Fit the longer barrel (30% less spread) and the model-specific accessory in any order. Each fitting costs one part or ticket and is free in the shed.
+
+| Model | Action | Capacity | Accessory | Effect |
+| --- | --- | --- | --- | --- |
+| Pilgrim | Single-action snub-nose | 3 → 4 → 5 | Walnut grip scales | Less recoil and faster recovery |
+| Marshal | Double action, swing-out cylinder | 6 → 7 → 8 | Target sight | Tighter spread |
+| Outrider | Lever-action revolving rifle | 9 → 10 → 11 → 12 | Optic | Tighter spread without camera zoom |
+
+Finish a reload with all four fittings on Pilgrim or Marshal to step up to the next model. Outrider takes five fittings. **R** works even on a full cylinder when a new model is ready. Each change draws a separate weapon with fresh fitting slots. A fully fitted Outrider keeps its upgrades. In the shed the **Upgrade** row can also skip straight to the last build or reset to Pilgrim.
+
+Pilgrim’s thumb pulls the hammer back after each shot. Marshal cycles on a quicker trigger rhythm. Both revolvers swing out their cylinders and reload with a speedloader. On Outrider the lever indexes the exposed cylinder and ejects one case per shot. The support hand feeds cartridges through the side gate one at a time. Switching weapons keeps rounds already inserted. Cocking and cycling are automatic.
+
+Edit the parts and pivot sockets in `art/frontier.py` and the timing and stats in `frontier.c`. The blued steel, walnut and checkering use `shaders/frontier.glsl`. Run `zig build frontier` with Blender and Cycles to rebuild `assets/frontier.glb`. Use `zig build frontier-study` for an editable `zig-out/bin/second-shift/frontier.blend` with linked stock and fitted models. Run `zig build frontier-preview` for the two in-engine comparison sheets, the ten cylinders at a common scale and a 60 fps clip. For a studio rendering of the stock meshes use `zig build frontier-studio`. The studio setup uses Cycles lighting and materials, with the rifle shown at reduced scale on the bottom row. From the build directory, `./check --frontier` renders profiles and cylinder close-ups and `./check --frontier-run` tests both transitions, payments, reloading, switching weapons and returning from the shed.
+
 ### Weapons and hands
 
-Every weapon retains its own ammo and upgrades. Hold fire to repeat at the current recipe cadence. Switching cancels a reload. Each Inspector drops one ticket, usable for either upgrades or repairs. Core bonuses apply across the arsenal and also raise the corresponding Forge stat. Melee uses reach and a timed strike in place of gunfire and ammunition. Throwables follow a gravity arc, burst on contact and can repeat their blast with split upgrades.
+Every weapon retains its own ammo and upgrades. Hold fire to repeat at the weapon’s current cadence. Switching cancels a reload. Each Inspector drops one ticket, usable for either upgrades or repairs. Core bonuses apply across the arsenal and also raise the corresponding Forge stat. Melee uses reach and a timed strike in place of gunfire and ammunition. Throwables follow a gravity arc, burst on contact and can repeat their blast with split upgrades.
 
 The right glove follows the sampled grip. The support hand follows the moving fore-end, lever action, magazine or cartridge carrier. Break-action weapons tip open and accept shells along the bore. The revolver exchanges its full ring of cartridges. A reload still replenishes the full capacity in one action. Each contact pose uses the weapon’s current shape, including during an upgrade.
 
 `handling.c` advances the walk, aim lag, kick and landing springs on the fixed gameplay clock. `hands.c` samples them between ticks, positions the weapon, poses the fingers and solves each elbow from its wrist and shoulder. The same release pose supplies the grenade’s world position and orientation. First-person movement leaves the camera and crosshair stable.
 
-To change the gloves independently, edit `art/gloves.py` and run `zig build gloves` from the project root, then rebuild. The generator works in millimetres and exports metres to `assets/gloves.glb`. Preserve the wrist origins and these part names when replacing the meshes.
+Edit the Courier and Frontier gloves in `art/courier_gloves.py`. Each hand uses a continuous mesh from wrist to fingertips. The generator smooths the control mesh and traces its seams after subdivision. Keep the same vertex order and count in every pose, including stitches.
+
+The right index finger moves through **Lift** on the way to **Clear** during inspection and reloads. **Deep** adapts the other fingers and thumb to each frame. It adds to the index pose independently. The support hand braces the pistol in play, drops away during inspection and follows the magazine during a reload. On long guns it returns to the fore-end. The revolvers share a curved grip pose. Pilgrim uses the independent **Cock** key for the thumb. Outrider has a separate pose for the fingers in the lever loop.
+
+For the other weapons, edit `art/gloves.py`. After either change, run `zig build gloves` from the project root, then rebuild. The generator works in millimetres and exports metres to `assets/gloves.glb`. Preserve the wrist origins and these part names when replacing the meshes.
 
 | Part | Animation contract |
 | --- | --- |
+| CourierGrip | Right hand with Pull, Lift, Clear and Deep keys |
+| PilgrimGrip | Revolver hand with Pull, Lift, Clear and Cock keys |
+| OutriderGrip | Lever hand with Pull, Lift and Clear keys |
+| CourierSupport | Left hand with Brace, Open and Pinch keys |
+| CourierSleeve | Forearm with the Courier leather cuff and canvas finish |
 | Grip | Right hand with Open, Pull and Fist shape keys |
 | Cradle | Left hand with Open and Pinch shape keys |
 | Sleeve, Upper | Rigid forearm and upper arm, anchored at the wrist and elbow |
 | Load, Carrier, Flash | Shell, revolver carrier and muzzle flash |
 
-The weapon meshes live in `../weapon-kit/assets`. Their sockets and upgrade shapes come from the JSON recipes. Run `zig build showcase` to record the gameplay sequence at 60 fps. It includes the first platform, the F1 range, reloading, a jump, a melee swing and a throw.
+The other seven weapon families live in `../weapon-kit/assets`. Their sockets and upgrade shapes come from the JSON recipes. Run `zig build showcase` to record the gameplay sequence at 60 fps. It includes the first platform, the F1 range, reloading, a jump, a melee swing and a throw.
 
 ### F1 test shed
 
@@ -75,7 +125,7 @@ Use **Up / Down** to select a row, **Left / Right** to choose a value, and **Ent
 | --- | --- |
 | Enemy | Spawn a mixed pack, a single Burrling or Ragwing, a flight of three Ragwings, an Inspector, or an empty range. Each spawn resets the shed. |
 | Map | Visit a station room or enter Saltworks, Kiln Row or Night Mail with the current test loadout. Choose Test shed to return to the range. |
-| Weapon | Equip any family. Number keys 1 through 8 also work. |
+| Weapon | Equip any family. Number keys 1 through 9 also work. |
 | Upgrade | Press T to select a stat, then apply a free rank change, set all ranks, or test a core modifier. |
 | Item | Add a ticket, damage or repair the suit, refill ammo, or arm Night Call. Try the phone and vending machine with E. |
 | Minion AI | Switch between Watch and Chase. The Inspector uses its own pursuit logic. |
@@ -134,9 +184,9 @@ Restarting begins a fresh run and clears the phone and tickets.
 
 ## Build from the workspace
 
-RogueShooter owns the game, its maps, sound effects, menu shaders and the [weapon kit](../weapon-kit/). The [relay](relay/) directory contains the controller, level rules, encounters, camera, HUD and stock carbine. It started from the Relay sample and evolves here independently. Changes to Foundry's rooms have no effect on this build.
+Rogue Shooter owns the game, its maps, sound effects, menu shaders and the [weapon kit](../weapon-kit/). The [relay](relay/) directory contains the controller, level rules, encounters, camera, HUD and stock carbine. It started from the Relay sample and evolves here independently. Changes to Foundry's rooms have no effect on this build.
 
-Keep a sibling Fieldwork checkout at `../Fieldwork`. Run these commands from the RogueShooter root with Zig 0.16.0 and Python 3. The first build fetches the pinned dependencies. Zig builds Fieldwork, SDL3, the shader compiler, and Second Shift together. Linux and Windows use Vulkan. macOS uses Metal.
+Keep a sibling Fieldwork checkout at `../Fieldwork`. Run these commands from the Rogue Shooter repository root with Zig 0.16.0 and Python 3. The first build fetches the pinned dependencies. Zig builds Fieldwork, SDL3, the shader compiler, and Rogue Shooter together. Linux and Windows use Vulkan. macOS uses Metal.
 
 ```sh
 zig build -j6
@@ -146,13 +196,13 @@ zig build run
 zig build -Doptimize=ReleaseFast package
 ```
 
-The game and its private runtime files live in `zig-out/bin/second-shift/`. Use `-p` to keep release or cross-target outputs separate. The package step writes `Second-Shift.tar.gz` or `Second-Shift.zip` under that prefix. The check programs use worker physics. The full test includes the entity catalog, menu, physics and routes.
+The game and its private runtime files live in `zig-out/bin/second-shift/`. Use `-p` to keep release or cross-target outputs separate. The package step writes `Rogue-Shooter.tar.gz` or `Rogue-Shooter.zip` under that prefix. The check programs use worker physics. The full test includes the entity catalog, menu, physics and routes.
 
 ### Regenerate the districts
 
 The three district GLBs ship with the game. They are fixed, curated rolls of the Roguelike floor generator. Playing or compiling the game requires no planner or Blender installation.
 
-To rebuild them, use Blender and the sibling `Roguelike` checkout with the v2 floor planner and Karst kit (tested at `b760213`). Build the planner there first. From the RogueShooter root, run
+To rebuild them, use Blender and the sibling `Roguelike` checkout with the v2 floor planner and Karst kit (tested at `b760213`). Build the planner there first. From the Rogue Shooter repository root, run
 
 ```sh
 zig build districts
@@ -172,7 +222,7 @@ Set `ROGUELIKE` and `PLANNER` on the districts command to override the project a
 
 - `grain_defaults` in `shift.c` sets the starting values in hundredths of a pixel, percent and metres. The material shaders use the mesh UVs so the grain follows the paint. `shaders/paper.glsl` blends two fixed scales based on the area covered by a pixel. The sky uses view direction. Palette-only meshes and parts without UVs stay clean. Give new props a continuous UV patch per face to pick up the effect. Run `./check --grain` from the build directory to verify all three controls against the rendered frames.
 - `shaders/grain.frag` handles the final ink, glow, vignette and muzzle flash. By then alpha holds outline and emission data. Apply depth-dependent texture before that resolve. To check motion, run `zig build district-tour`, open `examples/districts.mp4` and watch the ramp and the red shutter during the second Saltworks shot.
-- `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `zig build art` to regenerate the environment, actors, gloves and the sidearm, revolver, melee and throwable libraries. Save hand edits separately.
+- `art/create_shift.py` builds the environment, marker volumes and collision boxes from Blender geometry. It uses Blender X for right, Y for forward and Z for up. Fieldwork receives X, Z, −Y. Run `zig build art` to regenerate the environment, actors, gloves and the Courier, Frontier, revolver, melee and throwable libraries. Save hand edits separately.
 - `assets/maps/second-shift.glb` contains the static level. The hidden box helpers are both collision and navigation inputs. The `relay_room` and `relay_kind` properties on empty nodes define encounters. `assets/shift-actors.glb` contains the moving train and the Inspector's coat and boots.
 - `shift.c` connects those assets and the Forge model to the local [game controller](relay/play.c). `shaders/` contains the sky, painted materials, safety stripes and print finish. The build shares the weapon kit's noise, outline resolve and antialiasing code.
 - `art/ragwing.py` builds the nine live parts, their deformation targets, collider helpers and the spray. Run `zig build ragwing` to rebuild `assets/ragwing.glb` in Blender. The lip and cheek curves define the bite. Each tooth and the exposed interior follow the same jaw movement. `ragwing.c` handles flight, banking and the handoff to physics. The same build target runs `art/ragwing_sound.py` to regenerate the impact sound. Run `zig build flight` to capture the close-up, burst, dive and group in Fieldwork at 60 fps. The video mixes the in-game sounds at the two verified hit frames to keep them in sync during GPU readback.
@@ -183,5 +233,5 @@ Set `ROGUELIKE` and `PLANNER` on the districts command to override the project a
 - Run `zig build compound` to export an editable Blender example, run the public SDK checks and capture all the colliders. Look in `zig-out/bin/second-shift/compound/` for the Blender file and Briar sheet. The left foreleg combines an oriented capsule with a tapered 12-vertex hull on one body. The right foreleg uses two boxes for comparison. See [authoring](burrlings/README.md#compound-colliders).
 - `zig build test-physics` tests the simulation without a window. `zig build impacts` records a real-time first-person shot and four half-speed close-ups to `examples/burrling-physics.mp4`.
 - `zig build colliders` records the impact sequence with live physics outlines and renders all nine pieces at the same scale for each variant. The labelled sheets and clip in `examples/` use FFmpeg with drawtext and Ubuntu fonts. Dimensions come from the shapes in the solver.
-- `zig build test` checks all 6,768 rank combinations and 46 forms, tests pursuit, vaulting, pounces, Ragwing dives and group timing, minion hits, surface contacts, pause and restart, runs five input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `zig build capture` records a silent 3D camera tour with FFmpeg. Both tasks open a test window.
+- `zig build test` checks 5,544 configurations across 47 forms, including all 32 Courier and 40 Frontier combinations, exercises the five model changes, tests pursuit, vaulting, pounces, Ragwing dives and group timing, minion hits, surface contacts, pause and restart, runs five input-driven playthroughs, verifies the ticket repair and payphone return, and records twelve GPU views. The gallery route includes dispatch and canteen visits. `zig build capture` records a silent 3D camera tour with FFmpeg.
 - `zig build package` archives the selected build. Pass `-Doptimize=ReleaseFast` for a release package.

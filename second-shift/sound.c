@@ -67,8 +67,13 @@ void sound_play(SoundBank *bank, Cue cue, float gain)
    bank->voices[slot] = fw_audio_play(bank->mixer, 0, clip, gain, false);
 }
 
-Cue shot_cue(Slot slot, const wk_result_t *v)
+Cue shot_cue(const Loadout *k, const wk_result_t *v)
 {
+   Slot slot = k->slot;
+   if (slot == FRONTIER)
+      return k->frontier.stage == OUTRIDER ? FX_LONG : FX_WHEEL;
+   if (slot == SIDEARM)
+      return (Cue[]){FX_PISTOL, FX_PISTOL, FX_AUTO, FX_RIFLE}[k->courier.stage];
    const char *form = wk_form(v), *action = wk_action(v);
    if (slot == THROWABLE)
       return FX_PIN;
@@ -94,6 +99,15 @@ void mechanism_tick(SoundBank *bank, const Loadout *k, uint64_t tick)
    const wk_state_t *w = &k->weapons[k->slot].gun;
    if (k->reload_ticks)
    {
+      if (k->feed == GATE)
+      {
+         unsigned elapsed = tick - k->reload;
+         if (elapsed == 6)
+            sound_play(bank, FX_POUCH, .32f);
+         if (elapsed >= GATE_IN && elapsed < k->reload_ticks - GATE_OUT && (elapsed - GATE_IN) % GATE_FEED == GATE_SEAT)
+            sound_play(bank, FX_SEAT, .37f);
+         return;
+      }
       // Match the four landmarks of the hand rig, even for different durations.
       static const Cue reload[][4] = {
           [BOX] = {FX_CATCH, FX_WITHDRAW, FX_SEAT, FX_BOLT},
@@ -107,12 +121,28 @@ void mechanism_tick(SoundBank *bank, const Loadout *k, uint64_t tick)
             sound_play(bank, reload[k->feed][i], i < 2 ? .32f : .44f);
       return;
    }
-   if (!w->action_ticks || tick <= w->action_start || tick >= w->action_start + w->action_ticks)
+   if (k->inspecting && k->slot == FRONTIER && k->frontier.stage != OUTRIDER)
+   {
+      unsigned elapsed = tick - k->inspection_start;
+      if (elapsed == INSPECT_OPEN)
+         sound_play(bank, FX_CYLINDER, .22f);
+      if (elapsed == INSPECT_CLOSE)
+         sound_play(bank, FX_CLOSE, .22f);
+   }
+   if (k->slot == SIDEARM || !w->action_ticks || tick <= w->action_start || tick >= w->action_start + w->action_ticks)
       return;
    unsigned age = tick - w->action_start;
    bool open = age == (w->action_ticks * 35u + 50) / 100;
    if (!open && age != (w->action_ticks * 68u + 50) / 100)
       return;
+   if (k->slot == FRONTIER)
+   {
+      if (k->frontier.stage == OUTRIDER)
+         sound_play(bank, open ? FX_LEVER : FX_CLOSE, .34f);
+      else if (open == (k->frontier.stage == MARSHAL))
+         sound_play(bank, FX_INDEX, .28f);
+      return;
+   }
    wk_result_t result;
    wk_resolve(w, &result);
    const char *action = wk_action(&result);
